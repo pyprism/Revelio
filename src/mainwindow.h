@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "imagefilter.h"
 #include "imageloader.h"
 #include "imageview.h"
 #include "playlist.h"
@@ -15,12 +16,21 @@
 #include <atomic>
 #include <functional>
 #include <optional>
+#include <QPointer>
+#include <QUrl>
+#include <memory>
 
 class HistogramWidget;
 class QAction;
 class QDockWidget;
 class QFileSystemWatcher;
+class QJsonObject;
 class QLabel;
+class QNetworkAccessManager;
+class QNetworkReply;
+class QTabBar;
+class QTemporaryDir;
+class QListWidget;
 class QMenu;
 class QTreeWidget;
 
@@ -46,6 +56,29 @@ public:
     void setZoomPercent(double percent);
     void setPreload(bool preload) { m_preload = preload; }
     void enterFullScreen();
+    // A set of images that is not a folder, for example favorites.
+    void openCollection(const QStringList &files, const QString &title);
+    // Tabs: each one is a saved view (folder or file list, filter, current image) of
+    // this window. Only the current tab has an image in memory.
+    void newTab(const QStringList &paths = {});
+    void closeTab(int index);
+    int tabCount() const;
+    int currentTab() const { return m_currentTab; }
+    // Windows and tabs as they are now, for "restore on start". Written a moment after
+    // the last change, or at once with saveSessionNow().
+    static void saveSessionNow();
+    // Reopens the windows and tabs saved earlier; this window becomes the first one.
+    bool restoreSession();
+    // Downloads an image from an http or https address and shows it. Nothing is sent
+    // unless the user agrees (askFirst). The file is kept in a temporary folder.
+    void openUrl(const QUrl &url, bool askFirst = true);
+    static QList<MainWindow *> openWindows();
+    // One step of "Undo" for a file operation.
+    struct UndoStep
+    {
+        QString text;
+        std::function<QString()> undo; // returns an error, or an empty string
+    };
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -61,6 +94,52 @@ private:
                      const QList<QKeySequence> &shortcuts, std::function<void()> handler = {});
     void createPanels();
     void createActions();
+    struct TabState
+    {
+        QStringList files;      // for a list that is not a folder
+        QString current;
+        QString directory;
+        QString nameFilter;
+        ImageFilter imageFilter;
+    };
+    void createTabs();
+    void createTabActions(QMenu *file, QMenu *go);
+    TabState captureTab() const;
+    void applyTab(const TabState &state);
+    void switchToTab(int index);
+    void updateTabTitle();
+    void updateTabBar();
+    static void scheduleSessionSave(bool cancel = false);
+    void restoreTabs(const QJsonObject &window);
+    void downloadFinished(QNetworkReply *reply, const QUrl &url);
+    void createViewExtras(QMenu *view, QMenu *animation);
+    void createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu *go, QMenu *favorites,
+                            QMenu *tools);
+    void createBatchExtras(QMenu *file, QMenu *edit, QMenu *tools);
+    void refreshFileList();
+    QStringList selectedPaths() const;     // the list's selection, or the shown file
+    void editFilter();
+    void fillFavoritesMenu();
+    void addFavorite(const QString &path);
+    void exportSettings();
+    void importSettings();
+    void showFormats();
+    void applyMemoryMode();
+    void pushUndo(const QString &text, std::function<QString()> undo);
+    void undoFileOperation();
+    void editExternally();
+    void batchRename();
+    void batchCopyMove(bool move);
+    void batchDelete();
+    void batchConvert();
+    void shareResized();
+    void compareOverlay();
+    void compareEdited();
+    void toggleLastImage();
+    void contactSheetOfSelection();
+    void copyFileToClipboard();
+    void saveAllFrames();
+    void frameContactSheet();
     void applySettings();
 
     void scan(const QString &directory, const QString &current);
@@ -139,6 +218,28 @@ private:
 
     QTimer m_slideshow;
     bool m_slideshowEnteredFullScreen = false;
+    QDockWidget *m_fileListDock = nullptr;
+    QListWidget *m_fileList = nullptr;
+    QStringList m_listed;           // what the file list currently shows
+    bool m_updatingList = false;
+    ImageFilter m_imageFilter;
+    int m_stepDirection = 0;        // direction of the last Next/Previous, for skipping
+    int m_skipped = 0;
+    QString m_selectAfterScan;
+    QString m_previousPath;         // the image shown before this one
+    QMenu *m_favoritesMenu = nullptr;
+    QList<UndoStep> m_undo;
+    QAction *m_undoAction = nullptr;
+    QString m_lastDecodeError;
+    QTabBar *m_tabBar = nullptr;
+    QList<TabState> m_tabStates;    // one per tab; the current one is stale (live in members)
+    int m_currentTab = 0;
+    bool m_switchingTabs = false;
+    QNetworkAccessManager *m_network = nullptr;
+    QPointer<QNetworkReply> m_download;
+    std::unique_ptr<QTemporaryDir> m_downloads;
+    bool m_lowMemory = false;
+    bool m_powerSaving = false;
 
     QList<QAction *> m_commands; // configurable shortcuts
     QList<QAction *> m_sortActions;
