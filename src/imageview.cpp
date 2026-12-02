@@ -6,11 +6,16 @@
 #include "animator.h"
 
 #include <QImageReader>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPainter>
+#include <QScrollBar>
 #include <QSvgRenderer>
+#include <QVariantAnimation>
 #include <QWheelEvent>
+
+#include <QtMath>
 
 #include <cmath>
 
@@ -37,12 +42,59 @@ ImageView::ImageView(QWidget *parent)
 {
     setMinimumSize(200, 150);
     setMouseTracking(true);
+    setFocusPolicy(Qt::ClickFocus);
+    m_hbar = new QScrollBar(Qt::Horizontal, this);
+    m_vbar = new QScrollBar(Qt::Vertical, this);
+    for (QScrollBar *bar : {m_hbar, m_vbar}) {
+        bar->hide();
+        bar->setSingleStep(24);
+        bar->setFocusPolicy(Qt::NoFocus);
+    }
+    m_hbar->setAccessibleName(tr("Horizontal scroll bar"));
+    m_vbar->setAccessibleName(tr("Vertical scroll bar"));
+    // A scroll bar value is the distance of the image's left (top) edge to the
+    // widget's left (top) edge, so the pan is half the range minus the value.
+    connect(m_hbar, &QScrollBar::valueChanged, this, [this](int value) {
+        if (m_syncingBars)
+            return;
+        m_pan.setX((m_hbar->maximum()) / 2.0 - value);
+        clampPan();
+        update();
+        emit zoomChanged();
+    });
+    connect(m_vbar, &QScrollBar::valueChanged, this, [this](int value) {
+        if (m_syncingBars)
+            return;
+        m_pan.setY((m_vbar->maximum()) / 2.0 - value);
+        clampPan();
+        update();
+        emit zoomChanged();
+    });
     clear();
 }
 
 void ImageView::setImage(const LoadResult &result)
 {
     const bool keep = m_locked && hasImage();
+    if (m_fade) {
+        m_fade->stop();
+        m_fadeFrom = QPixmap();
+    }
+    if (m_transitions && hasImage() && isVisible() && result.error.isEmpty()) {
+        m_fadeFrom = grab();
+        if (!m_fade) {
+            m_fade = new QVariantAnimation(this);
+            m_fade->setDuration(250);
+            m_fade->setStartValue(1.0);
+            m_fade->setEndValue(0.0);
+            connect(m_fade, &QVariantAnimation::valueChanged, this, [this] { update(); });
+            connect(m_fade, &QVariantAnimation::finished, this, [this] {
+                m_fadeFrom = QPixmap();
+                update();
+            });
+        }
+        m_fade->start();
+    }
     const double zoom = m_zoom;
     const QPointF pan = m_pan;
     const Fit fit = m_fit;
@@ -71,13 +123,27 @@ void ImageView::setImage(const LoadResult &result)
 
     if (result.animated) {
         m_animator = new Animator(result.path, result.format, this);
+        if (m_loop != Animator::Loop::Forever)
+            m_animator->setLoop(m_loop);
         connect(m_animator, &Animator::frame, this,
-                [this, animator = m_animator](const QImage &frame, int) {
+                [this, animator = m_animator](const QImage &frame, int index) {
             if (animator != m_animator)
                 return; // queued by an animation that has since been replaced
             m_image = frame;
+            m_clipMask = QImage();
+            m_frameIndex = index;
             update();
+            emit frameChanged();
         });
+        connect(m_animator, &Animator::info, this,
+                [this, animator = m_animator](int frames, qint64 milliseconds) {
+            if (animator != m_animator)
+                return;
+            m_frameCount = frames;
+            m_duration = milliseconds;
+            emit frameChanged();
+        });
+        connect(m_animator, &Animator::finished, this, &ImageView::frameChanged);
     }
     viewChanged();
 }
@@ -87,6 +153,7 @@ void ImageView::replacePixels(const QImage &image)
     if (image.isNull() || m_image.isNull())
         return;
     m_image = image;
+    m_clipMask = QImage();
     update();
 }
 
@@ -95,6 +162,16 @@ void ImageView::clear(const QString &message)
     delete m_animator;
     m_animator = nullptr;
     m_image = QImage();
+    m_clipMask = QImage();
+    m_selection = QRectF();
+    m_selecting = false;
+    m_tilt = 0.0;
+    m_original = false;
+    m_frameIndex = 0;
+    m_frameCount = 0;
+    m_duration = 0;
+    if (m_zoomAnimation)
+        m_zoomAnimation->stop();
     m_path.clear();
     m_page = 0;
     m_pageCount = 1;
@@ -104,6 +181,10 @@ void ImageView::clear(const QString &message)
     m_message = message.isEmpty() ? tr("No image. Open a file or drop one here.") : message;
     m_fit = m_preferredFit;
     m_zoom = 1.0;
+    if (m_defaultZoom > 0.0) {
+        m_fit = Fit::None;
+        m_zoom = m_defaultZoom;
+    }
     m_pan = QPointF();
     m_rotation = 0;
     m_flipX = m_flipY = false;
@@ -129,8 +210,9 @@ double ImageView::fitZoom() const
     QSizeF size = imageSize();
     if (size.isEmpty())
         return 1.0;
-    if (m_rotation % 180 != 0)
-        size.transpose();
+    const double angle = qDegreesToRadians(totalRotation());
+    const double c = qAbs(std::cos(angle)), sn = qAbs(std::sin(angle));
+    size = QSizeF(size.width() * c + size.height() * sn, size.width() * sn + size.height() * c);
     const double dpr = devicePixelRatioF();
     const double horizontal = width() * dpr / size.width();
     const double vertical = height() * dpr / size.height();
@@ -164,8 +246,9 @@ QTransform ImageView::imageTransform() const
     QTransform t;
     t.translate(width() / 2.0 + m_pan.x(), height() / 2.0 + m_pan.y());
     t.scale(scale, scale);
-    t.rotate(m_rotation);
-    t.scale(m_flipX ? -1 : 1, m_flipY ? -1 : 1);
+    t.rotate(totalRotation());
+    if (!m_original)
+        t.scale(m_flipX ? -1 : 1, m_flipY ? -1 : 1);
     t.translate(-size.width() / 2.0, -size.height() / 2.0);
     return t;
 }
@@ -189,9 +272,11 @@ QImage ImageView::renderedImage() const
     if (!isTransformed())
         return source;
     QTransform t;
-    t.rotate(m_rotation);
+    t.rotate(m_rotation + m_tilt);
     t.scale(m_flipX ? -1 : 1, m_flipY ? -1 : 1);
-    return source.transformed(t);
+    if (m_tilt != 0.0) // the corners that a turn exposes are transparent
+        source = source.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return source.transformed(t, m_tilt != 0.0 ? Qt::SmoothTransformation : Qt::FastTransformation);
 }
 
 void ImageView::setZoom(double zoom, const QPointF &anchor)
@@ -206,6 +291,31 @@ void ImageView::setZoom(double zoom, const QPointF &anchor)
         zoom = old > 1.0 ? std::round(old) - 1 : 1.0 / (std::round(1.0 / old) + 1);
     // Allow zooming out as far as the fitted size, even for enormous images.
     const double next = qBound(qMin(kMinZoom, fitZoom()), zoom, kMaxZoom);
+    if (m_animatedZoom && !m_integer && isVisible() && qAbs(next - old) > 1e-6) {
+        if (!m_zoomAnimation) {
+            m_zoomAnimation = new QVariantAnimation(this);
+            m_zoomAnimation->setDuration(120);
+            m_zoomAnimation->setEasingCurve(QEasingCurve::OutCubic);
+            connect(m_zoomAnimation, &QVariantAnimation::valueChanged, this,
+                    [this](const QVariant &value) { applyZoom(value.toDouble(), m_zoomAnchor); });
+        }
+        m_zoomAnimation->stop();
+        m_zoomAnchor = anchor;
+        m_zoomAnimation->setStartValue(old);
+        m_zoomAnimation->setEndValue(next);
+        m_zoomAnimation->start();
+        return;
+    }
+    if (m_zoomAnimation)
+        m_zoomAnimation->stop();
+    applyZoom(next, anchor);
+}
+
+void ImageView::applyZoom(double next, const QPointF &anchor)
+{
+    const double old = zoom();
+    if (old <= 0.0)
+        return;
     // Keep the image point under the anchor fixed.
     m_pan = anchor - center() - (anchor - center() - m_pan) * (next / old);
     m_zoom = next;
@@ -214,10 +324,27 @@ void ImageView::setZoom(double zoom, const QPointF &anchor)
     viewChanged();
 }
 
+void ImageView::setDefaultView(Fit fit, double zoomPercent)
+{
+    m_preferredFit = fit == Fit::None ? Fit::Window : fit;
+    m_defaultZoom = zoomPercent > 0.0 ? qBound(kMinZoom, zoomPercent / 100.0, kMaxZoom) : 0.0;
+    if (!hasImage()) {
+        m_fit = m_preferredFit;
+        if (m_defaultZoom > 0.0) {
+            m_fit = Fit::None;
+            m_zoom = m_defaultZoom;
+        }
+    }
+}
+
 void ImageView::setFitMode(Fit mode)
 {
-    if (mode != Fit::None)
+    if (m_zoomAnimation)
+        m_zoomAnimation->stop();
+    if (mode != Fit::None) {
         m_preferredFit = mode;
+        m_defaultZoom = 0.0;
+    }
     m_fit = mode;
     panToStartEdge();
     viewChanged();
@@ -252,6 +379,7 @@ void ImageView::pan(const QPointF &delta)
 {
     m_pan += delta;
     clampPan();
+    updateScrollBars();
     update();
     emit zoomChanged();
 }
@@ -264,6 +392,7 @@ void ImageView::viewChanged()
         m_requestedFull = true;
         emit fullResolutionNeeded();
     }
+    updateScrollBars();
     update();
     emit zoomChanged();
 }
@@ -309,6 +438,7 @@ void ImageView::zoomOut()
 void ImageView::rotate(int degrees)
 {
     m_rotation = (m_rotation + degrees + 360) % 360;
+    m_clipMask = QImage();
     m_pan = QPointF();
     viewChanged();
 }
@@ -334,6 +464,7 @@ void ImageView::flipHorizontal()
 {
     m_flipX = !m_flipX;
     m_rotation = (360 - m_rotation) % 360;
+    m_tilt = -m_tilt;
     m_pan.setX(-m_pan.x());
     viewChanged();
 }
@@ -342,6 +473,7 @@ void ImageView::flipVertical()
 {
     m_flipY = !m_flipY;
     m_rotation = (360 - m_rotation) % 360;
+    m_tilt = -m_tilt;
     m_pan.setY(-m_pan.y());
     viewChanged();
 }
@@ -349,9 +481,124 @@ void ImageView::flipVertical()
 void ImageView::resetTransform()
 {
     m_rotation = 0;
+    m_tilt = 0.0;
     m_flipX = m_flipY = false;
     m_pan = QPointF();
     viewChanged();
+}
+
+void ImageView::setTilt(double degrees)
+{
+    m_tilt = qBound(-45.0, degrees, 45.0);
+    m_pan = QPointF();
+    viewChanged();
+}
+
+void ImageView::setShowOriginal(bool original)
+{
+    if (m_original == original)
+        return;
+    m_original = original;
+    m_pan = QPointF();
+    viewChanged();
+}
+
+void ImageView::setScrollBars(bool visible)
+{
+    m_scrollBars = visible;
+    updateScrollBars();
+}
+
+void ImageView::updateScrollBars()
+{
+    if (!m_scrollBars || !hasImage()) {
+        m_hbar->hide();
+        m_vbar->hide();
+        return;
+    }
+    const QRectF shown = imageTransform().mapRect(QRectF(QPointF(), QSizeF(imageSize())));
+    const int horizontal = qMax(0, int(std::ceil(shown.width() - width())));
+    const int vertical = qMax(0, int(std::ceil(shown.height() - height())));
+    const int thickness = m_hbar->sizeHint().height();
+    m_syncingBars = true;
+    m_hbar->setRange(0, horizontal);
+    m_hbar->setPageStep(width());
+    m_hbar->setValue(int(std::lround(horizontal / 2.0 - m_pan.x())));
+    m_vbar->setRange(0, vertical);
+    m_vbar->setPageStep(height());
+    m_vbar->setValue(int(std::lround(vertical / 2.0 - m_pan.y())));
+    m_syncingBars = false;
+    m_hbar->setGeometry(0, height() - thickness, width() - (vertical > 0 ? thickness : 0), thickness);
+    m_vbar->setGeometry(width() - thickness, 0, thickness, height() - (horizontal > 0 ? thickness : 0));
+    m_hbar->setVisible(horizontal > 0);
+    m_vbar->setVisible(vertical > 0);
+}
+
+void ImageView::setBorder(int width, const QColor &color)
+{
+    m_borderWidth = qMax(0, width);
+    m_borderColor = color;
+    update();
+}
+
+void ImageView::setGuides(Guides guides)
+{
+    m_guides = guides;
+    update();
+}
+
+void ImageView::setLoupe(bool loupe)
+{
+    m_loupe = loupe;
+    update();
+}
+
+void ImageView::setClipping(bool clipping)
+{
+    m_clipping = clipping;
+    m_clipMask = QImage();
+    update();
+}
+
+// Marks pixels that are (nearly) black in blue and (nearly) white in red.
+QImage ImageView::clipMask()
+{
+    if (!m_clipMask.isNull() || m_image.isNull())
+        return m_clipMask;
+    QImage source = m_image;
+    constexpr int kLimit = 3000;
+    if (qMax(source.width(), source.height()) > kLimit)
+        source = source.scaled(kLimit, kLimit, Qt::KeepAspectRatio, Qt::FastTransformation);
+    source = source.convertToFormat(QImage::Format_ARGB32);
+    QImage mask(source.size(), QImage::Format_ARGB32);
+    for (int y = 0; y < source.height(); ++y) {
+        const QRgb *in = reinterpret_cast<const QRgb *>(source.constScanLine(y));
+        QRgb *out = reinterpret_cast<QRgb *>(mask.scanLine(y));
+        for (int x = 0; x < source.width(); ++x) {
+            const int r = qRed(in[x]), g = qGreen(in[x]), b = qBlue(in[x]);
+            if (qAlpha(in[x]) == 0)
+                out[x] = 0;
+            else if (r >= 253 || g >= 253 || b >= 253)
+                out[x] = qRgba(255, 0, 0, 170);
+            else if (r <= 2 && g <= 2 && b <= 2)
+                out[x] = qRgba(0, 90, 255, 170);
+            else
+                out[x] = 0;
+        }
+    }
+    m_clipMask = mask;
+    return m_clipMask;
+}
+
+void ImageView::setSelection(const QRectF &region)
+{
+    const QRectF bounded = region.normalized().intersected(QRectF(QPointF(), QSizeF(m_fullSize)));
+    const QRectF next = bounded.width() < 1 || bounded.height() < 1 ? QRectF() : bounded;
+    if (next == m_selection)
+        return;
+    m_selection = next;
+    update();
+    emit selectionChanged();
 }
 
 void ImageView::togglePause()
@@ -367,6 +614,31 @@ void ImageView::nextFrame()
     if (!m_animator->isPaused())
         m_animator->setPaused(true);
     m_animator->step();
+}
+
+void ImageView::previousFrame()
+{
+    if (m_animator)
+        m_animator->stepBack();
+}
+
+void ImageView::firstFrame()
+{
+    if (m_animator)
+        m_animator->first();
+}
+
+void ImageView::lastFrame()
+{
+    if (m_animator)
+        m_animator->last();
+}
+
+void ImageView::setLoopMode(Animator::Loop loop)
+{
+    m_loop = loop;
+    if (m_animator)
+        m_animator->setLoop(loop);
 }
 
 void ImageView::setPlaybackSpeed(double speed)
@@ -417,6 +689,89 @@ void ImageView::paintEvent(QPaintEvent *)
             painter.drawLine(transform.map(QLineF(x, visible.top(), x, visible.bottom() + 1)));
         for (int y = visible.top(); y <= visible.bottom() + 1; ++y)
             painter.drawLine(transform.map(QLineF(visible.left(), y, visible.right() + 1, y)));
+    }
+
+    if (m_clipping && !m_svg && !m_image.isNull()) {
+        painter.save();
+        painter.setTransform(transform, true);
+        painter.drawImage(full, clipMask());
+        painter.restore();
+    }
+
+    if (m_borderWidth > 0) {
+        painter.setRenderHint(QPainter::Antialiasing);
+        QColor color = m_borderColor;
+        if (!color.isValid())
+            color = palette().color(QPalette::Mid);
+        painter.setPen(QPen(color, m_borderWidth));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPolygon(transform.map(QPolygonF(full)));
+    }
+
+    if (m_guides != Guides::None) {
+        const int cells = m_guides == Guides::Thirds ? 3 : 10;
+        const QColor light(255, 255, 255, 190), dark(0, 0, 0, 120);
+        for (const QColor &color : {dark, light}) {
+            painter.setPen(QPen(color, 0));
+            for (int i = 1; i < cells; ++i) {
+                const double x = full.width() * i / cells, y = full.height() * i / cells;
+                painter.drawLine(transform.map(QLineF(x, 0, x, full.height())));
+                painter.drawLine(transform.map(QLineF(0, y, full.width(), y)));
+            }
+            painter.translate(1, 1); // second pass gives the line an edge on dark images
+        }
+        painter.resetTransform();
+    }
+
+    if (!m_selection.isEmpty()) {
+        const QPolygonF region = transform.map(QPolygonF(m_selection));
+        painter.setBrush(QColor(255, 255, 255, 30));
+        painter.setPen(QPen(Qt::black, 1));
+        painter.drawPolygon(region);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(Qt::white, 1, Qt::DashLine));
+        painter.drawPolygon(region);
+    }
+
+    if (m_loupe && m_hovering && !m_svg && !m_image.isNull()) {
+        const QPointF point = transform.inverted().map(m_hover);
+        if (QRectF(QPointF(), QSizeF(m_fullSize)).contains(point)) {
+            constexpr int kSide = 25, kMagnify = 8;
+            const double scaleX = double(m_image.width()) / m_fullSize.width();
+            const double scaleY = double(m_image.height()) / m_fullSize.height();
+            const QPoint source(int(point.x() * scaleX), int(point.y() * scaleY));
+            const QRect area(source - QPoint(kSide / 2, kSide / 2), QSize(kSide, kSide));
+            QImage patch(kSide, kSide, QImage::Format_ARGB32_Premultiplied);
+            patch.fill(Qt::black);
+            QPainter inner(&patch);
+            inner.drawImage(QPoint(), m_image, area);
+            inner.end();
+            const int size = kSide * kMagnify;
+            QPoint at = (m_hover + QPointF(24, 24)).toPoint();
+            if (at.x() + size > width())
+                at.setX(int(m_hover.x()) - size - 24);
+            if (at.y() + size > height())
+                at.setY(int(m_hover.y()) - size - 24);
+            // In a small window neither side has room: stay inside it.
+            at.setX(qBound(0, at.x(), qMax(0, width() - size)));
+            at.setY(qBound(0, at.y(), qMax(0, height() - size)));
+            const QRect box(at, QSize(size, size));
+            painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+            painter.drawImage(box, patch);
+            painter.setPen(QPen(Qt::black, 2));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRect(box);
+            const QRect centre(box.x() + (kSide / 2) * kMagnify, box.y() + (kSide / 2) * kMagnify,
+                               kMagnify, kMagnify);
+            painter.setPen(QPen(Qt::white, 1));
+            painter.drawRect(centre);
+        }
+    }
+
+    if (m_fade && m_fade->state() == QAbstractAnimation::Running && !m_fadeFrom.isNull()) {
+        painter.setOpacity(m_fade->currentValue().toDouble());
+        painter.drawPixmap(0, 0, m_fadeFrom);
+        painter.setOpacity(1.0);
     }
 
     if (!m_overlay.isEmpty()) {
@@ -483,6 +838,16 @@ void ImageView::mousePressEvent(QMouseEvent *event)
         event->ignore();
         return;
     }
+    if (event->modifiers() & Qt::ShiftModifier) {
+        // Shift + drag chooses a region, for example for the histogram.
+        m_selecting = true;
+        m_selectionStart = imageTransform().inverted().map(event->position());
+        setSelection(QRectF());
+        setCursor(Qt::CrossCursor);
+        return;
+    }
+    if (!m_selection.isEmpty())
+        clearSelection(); // a plain click drops the region
     m_dragging = true;
     m_dragPosition = event->position();
     setCursor(Qt::ClosedHandCursor);
@@ -490,6 +855,15 @@ void ImageView::mousePressEvent(QMouseEvent *event)
 
 void ImageView::mouseMoveEvent(QMouseEvent *event)
 {
+    m_hover = event->position();
+    m_hovering = true;
+    if (m_loupe)
+        update();
+    if (m_selecting) {
+        const QPointF now = imageTransform().inverted().map(event->position());
+        setSelection(QRectF(m_selectionStart, now));
+        return;
+    }
     if (m_dragging) {
         pan(event->position() - m_dragPosition);
         m_dragPosition = event->position();
@@ -513,8 +887,18 @@ void ImageView::mouseReleaseEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton) {
         m_dragging = false;
+        m_selecting = false;
         unsetCursor();
     }
+}
+
+void ImageView::keyPressEvent(QKeyEvent *event)
+{
+    if (event->key() == Qt::Key_Escape && !m_selection.isEmpty()) {
+        clearSelection();
+        return;
+    }
+    QWidget::keyPressEvent(event);
 }
 
 void ImageView::mouseDoubleClickEvent(QMouseEvent *event)
@@ -525,5 +909,8 @@ void ImageView::mouseDoubleClickEvent(QMouseEvent *event)
 
 void ImageView::leaveEvent(QEvent *)
 {
+    m_hovering = false;
+    if (m_loupe)
+        update();
     emit pixelHovered(QPoint(), QColor());
 }
