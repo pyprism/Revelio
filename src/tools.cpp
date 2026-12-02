@@ -4,6 +4,7 @@
 #include "tools.h"
 
 #include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -16,6 +17,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX // keep std::min and std::max usable
+#endif
+#include <windows.h>
+#endif
 
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
@@ -98,6 +106,18 @@ QStringList distinctFiles(const QStringList &files)
         struct stat status;
         if (::stat(QFile::encodeName(path).constData(), &status) == 0)
             identity = QStringLiteral("%1:%2").arg(quint64(status.st_dev)).arg(quint64(status.st_ino));
+#elif defined(Q_OS_WIN)
+        // Hard links share a volume and a file index.
+        const HANDLE handle = CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(path).utf16()),
+                                          0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle != INVALID_HANDLE_VALUE) {
+            BY_HANDLE_FILE_INFORMATION details;
+            if (GetFileInformationByHandle(handle, &details))
+                identity = QStringLiteral("%1:%2:%3").arg(details.dwVolumeSerialNumber)
+                               .arg(details.nFileIndexHigh).arg(details.nFileIndexLow);
+            CloseHandle(handle);
+        }
 #endif
         if (seen.contains(identity))
             continue;
