@@ -3,6 +3,7 @@
 
 #include "mainwindow.h"
 #include "metadata.h"
+#include "settingsio.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -12,7 +13,10 @@
 #include <QImageReader>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QBuffer>
+#include <QFile>
 #include <QSettings>
+#include <QTemporaryFile>
 
 namespace {
 
@@ -59,6 +63,8 @@ int main(int argc, char *argv[])
     QApplication::setApplicationName(QStringLiteral("Revelio"));
     QApplication::setApplicationVersion(QStringLiteral(REVELIO_VERSION));
     QApplication::setDesktopFileName(QStringLiteral("io.github.pyprism.Revelio"));
+    // Before any setting is read.
+    SettingsIO::usePortableStorage(QCoreApplication::arguments().contains(QStringLiteral("--portable")));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon/icon.png")));
 
     // Upper bound for one decoded image. Guards against decompression bombs while
@@ -81,11 +87,14 @@ int main(int argc, char *argv[])
         {QStringLiteral("new-window"), QStringLiteral("Do not reuse a running window.")},
         {QStringLiteral("folder"), QStringLiteral("Open a folder."), QStringLiteral("path")},
         {QStringLiteral("recursive"), QStringLiteral("Include subfolders.")},
+        {QStringLiteral("portable"),
+         QStringLiteral("Keep settings in a revelio-data folder next to the program.")},
         {QStringLiteral("sort"),
-         QStringLiteral("name, modified, size, created, dimensions or type."),
+         QStringLiteral("name, modified, size, created, dimensions, type or captured."),
          QStringLiteral("field")}});
     parser.addPositionalArgument(QStringLiteral("files"),
-                                 QStringLiteral("Images or a folder to open."),
+                                 QStringLiteral("Images or a folder to open. A single - reads one "
+                                                "image from standard input."),
                                  QStringLiteral("[files...]"));
     parser.process(app);
 
@@ -94,6 +103,34 @@ int main(int argc, char *argv[])
         paths << parser.value(QStringLiteral("folder"));
     else
         paths = parser.positionalArguments();
+    // "-" is an image on standard input. It is kept in a temporary file while running.
+    QTemporaryFile standardInput;
+    if (paths.contains(QStringLiteral("-"))) {
+        QFile in;
+        if (!in.open(stdin, QIODevice::ReadOnly)) {
+            qCritical("Cannot read standard input.");
+            return 1;
+        }
+        constexpr qint64 kMaximum = 512LL * 1024 * 1024;
+        const QByteArray bytes = in.read(kMaximum);
+        QBuffer buffer;
+        buffer.setData(bytes);
+        buffer.open(QIODevice::ReadOnly);
+        const QByteArray format = QImageReader(&buffer).format();
+        if (format.isEmpty()) {
+            qCritical("Standard input is not an image Revelio can read.");
+            return 1;
+        }
+        standardInput.setFileTemplate(QDir::temp().filePath(
+            QStringLiteral("revelio-stdin-XXXXXX.") + QString::fromLatin1(format)));
+        if (!standardInput.open() || standardInput.write(bytes) != bytes.size()) {
+            qCritical("Cannot store the image from standard input.");
+            return 1;
+        }
+        standardInput.flush();
+        paths.removeAll(QStringLiteral("-"));
+        paths.prepend(standardInput.fileName());
+    }
     for (QString &path : paths)
         path = QFileInfo(path).absoluteFilePath(); // a running instance has another cwd
 
@@ -113,7 +150,7 @@ int main(int argc, char *argv[])
     if (parser.isSet(QStringLiteral("recursive")))
         window.setRecursive(true, false);
     if (parser.isSet(QStringLiteral("sort"))) {
-        const QStringList fields{"name", "modified", "size", "created", "dimensions", "type"};
+        const QStringList fields{"name", "modified", "size", "created", "dimensions", "type", "captured"};
         const int field = int(fields.indexOf(parser.value(QStringLiteral("sort"))));
         if (field < 0) {
             qCritical("Unknown sort field.");
