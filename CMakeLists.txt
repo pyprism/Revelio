@@ -16,14 +16,22 @@ qt_standard_project_setup()
 
 qt_add_library(revelio_core STATIC
     src/animator.cpp src/animator.h
+    src/batch.cpp src/batch.h
+    src/contactsheet.cpp src/contactsheet.h
     src/dialogs.cpp src/dialogs.h
     src/fileops.cpp src/fileops.h
     src/tools.cpp src/tools.h
+    src/imagefilter.cpp src/imagefilter.h
     src/imageloader.cpp src/imageloader.h
     src/imageview.cpp src/imageview.h
     src/mainwindow.cpp src/mainwindow.h
+    src/mainwindow_browse.cpp
+    src/mainwindow_batch.cpp
+    src/mainwindow_view.cpp
     src/metadata.cpp src/metadata.h
-    src/playlist.cpp src/playlist.h)
+    src/playlist.cpp src/playlist.h
+    src/progress.cpp src/progress.h
+    src/settingsio.cpp src/settingsio.h)
 target_include_directories(revelio_core PUBLIC src)
 target_link_libraries(revelio_core PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network Qt6::PrintSupport)
 if(TARGET Qt6::DBus)
@@ -124,6 +132,33 @@ set(CPACK_NSIS_PACKAGE_NAME Revelio)
 set(CPACK_NSIS_MUI_ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon/icon.ico")
 set(CPACK_NSIS_INSTALLED_ICON_NAME "bin\\\\revelio.exe")
 set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
+
+# Offer Revelio in "Open with" and Windows' default apps for common image types.
+# It is added to the list, not made the default: that stays the user's choice.
+set(_associations jpg jpeg png gif bmp webp tif tiff ico svg)
+set(_nsis_install [=[
+WriteRegStr HKLM "Software\Classes\Revelio.Image" "" "Revelio image"
+WriteRegStr HKLM "Software\Classes\Revelio.Image\DefaultIcon" "" "$INSTDIR\bin\revelio.exe,0"
+WriteRegStr HKLM "Software\Classes\Revelio.Image\shell\open\command" "" '"$INSTDIR\bin\revelio.exe" "%1"'
+WriteRegStr HKLM "Software\Revelio\Capabilities" "ApplicationName" "Revelio"
+WriteRegStr HKLM "Software\Revelio\Capabilities" "ApplicationDescription" "Lightweight image viewer"
+WriteRegStr HKLM "Software\RegisteredApplications" "Revelio" "Software\Revelio\Capabilities"
+]=])
+set(_nsis_uninstall [=[
+DeleteRegKey HKLM "Software\Classes\Revelio.Image"
+DeleteRegKey HKLM "Software\Revelio"
+DeleteRegValue HKLM "Software\RegisteredApplications" "Revelio"
+]=])
+foreach(_ext IN LISTS _associations)
+    string(APPEND _nsis_install
+        "WriteRegStr HKLM \"Software\\Revelio\\Capabilities\\FileAssociations\" \".${_ext}\" \"Revelio.Image\"\n"
+        "WriteRegStr HKLM \"Software\\Classes\\.${_ext}\\OpenWithProgids\" \"Revelio.Image\" \"\"\n")
+    string(APPEND _nsis_uninstall
+        "DeleteRegValue HKLM \"Software\\Classes\\.${_ext}\\OpenWithProgids\" \"Revelio.Image\"\n")
+endforeach()
+string(APPEND _nsis_install "System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'\n")
+set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "${_nsis_install}")
+set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS "${_nsis_uninstall}")
 
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
