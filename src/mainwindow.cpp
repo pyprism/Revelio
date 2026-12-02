@@ -4,6 +4,7 @@
 #include "mainwindow.h"
 
 #include "dialogs.h"
+#include "extraformats.h"
 #include "fileops.h"
 #include "metadata.h"
 #include "tools.h"
@@ -46,7 +47,10 @@
 #include <QSet>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QStatusBar>
+#include <QTemporaryDir>
 #include <QStyle>
 #include <QStyleHints>
 #include <QToolBar>
@@ -218,10 +222,21 @@ void MainWindow::openExternally(const QStringList &paths)
     MainWindow *window = target();
     if (!window)
         return;
-    window->open(paths);
+    QStringList files;
+    QUrl remote;
+    for (const QString &path : paths) {
+        if (path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
+            || path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive))
+            remote = QUrl(path);
+        else
+            files << path;
+    }
+    window->open(files);
     window->show();
     window->raise();
     window->activateWindow();
+    if (!remote.isEmpty())
+        window->openUrl(remote);
 }
 
 //  setup
@@ -357,7 +372,7 @@ void MainWindow::createActions()
         watch(QString());
         showEmpty();
     });
-    command(file, "closeWindow", tr("&Close Window"), {K(Qt::CTRL | Qt::Key_W)},
+    command(file, "closeWindow", tr("&Close Window"), {K(Qt::CTRL | Qt::ALT | Qt::Key_W)},
             [this] { close(); });
     command(file, "quit", tr("&Quit"), {K(Qt::CTRL | Qt::Key_Q)},
             [] { QApplication::closeAllWindows(); })->setMenuRole(QAction::QuitRole);
@@ -1060,6 +1075,11 @@ void MainWindow::openFileDialog()
     const auto formats = QImageReader::supportedImageFormats();
     for (const QByteArray &format : formats)
         patterns << QStringLiteral("*.") + QString::fromLatin1(format);
+    for (const QString &suffix : ExtraFormats::suffixes()) {
+        const QString pattern = QStringLiteral("*.") + suffix;
+        if (!patterns.contains(pattern))
+            patterns << pattern;
+    }
 
     QSettings settings;
     const QStringList files = QFileDialog::getOpenFileNames(
