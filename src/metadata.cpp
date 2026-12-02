@@ -9,8 +9,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QLocale>
 #include <QMimeDatabase>
+#include <QSaveFile>
 
 #include <numeric>
 
@@ -40,13 +42,17 @@ QString tr(const char *text)
 class FileBytes
 {
 public:
-    explicit FileBytes(const QString &path)
+    // `limit` > 0 reads only the start of the file, enough for the EXIF block of most
+    // JPEG files, which is cheap when many files are looked at.
+    explicit FileBytes(const QString &path, qint64 limit = 0)
     {
         constexpr qint64 kMaximum = 128 * 1024 * 1024; // larger files are not parsed
         QFile file(path);
-        const qint64 size = file.size();
-        if (size <= 0 || size > kMaximum || !file.open(QIODevice::ReadOnly))
+        qint64 size = file.size();
+        if (size <= 0 || (limit <= 0 && size > kMaximum) || !file.open(QIODevice::ReadOnly))
             return;
+        if (limit > 0)
+            size = qMin(size, limit);
 #ifdef Q_OS_MACOS
         void *memory = mmap(nullptr, size_t(size), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON,
                             -1, 0);
@@ -169,10 +175,28 @@ MetadataRows readMetadata(const LoadResult &result)
     rows.append({tr("Megapixels"),
                  locale.toString(size.width() * double(size.height()) / 1e6, 'f', 1)});
     rows.append({tr("Bits per pixel"), QString::number(result.image.depth())});
+    {
+        const QImage &image = result.image;
+        // Decided by the pixel format, not by looking at the pixels.
+        int channels = 3;
+        if (image.pixelFormat().colorModel() == QPixelFormat::Grayscale)
+            channels = 1;
+        else if (image.pixelFormat().colorModel() == QPixelFormat::CMYK)
+            channels = 4;
+        if (image.hasAlphaChannel())
+            ++channels;
+        rows.append({tr("Channels"), QString::number(channels)});
+    }
     if (result.pageCount > 1)
         rows.append({tr("Pages"), QString::number(result.pageCount)});
-    if (result.image.colorSpace().isValid())
-        rows.append({tr("Color profile"), tr("Embedded, shown as sRGB")});
+    if (!result.profileName.isEmpty()) {
+        rows.append({tr("Color profile"),
+                     result.profileApplied
+                         ? tr("%1 (converted to sRGB for display)").arg(result.profileName)
+                         : ImageLoader::colorManagement()
+                               ? result.profileName
+                               : tr("%1 (not applied: color management is off)").arg(result.profileName)});
+    }
 
 #ifdef REVELIO_HAVE_EXIV2
     appendEmbedded(rows, result.path);
@@ -184,6 +208,111 @@ MetadataRows readMetadata(const LoadResult &result)
     }
 #endif
     return rows;
+}
+
+bool canCopyMetadata()
+{
+#ifdef REVELIO_HAVE_EXIV2
+    return true;
+#else
+    return false;
+#endif
+}
+
+QString copyMetadata(const QString &source, const QString &target, const QSize &newSize)
+{
+#ifdef REVELIO_HAVE_EXIV2
+    try {
+        const FileBytes from(source);
+        if (from.isEmpty())
+            return tr("The original file could not be read.");
+        auto original = Exiv2::ImageFactory::open(from.data(), from.size());
+        if (!original.get())
+            return tr("The original file has no metadata that can be read.");
+        original->readMetadata();
+
+        QFile file(target);
+        if (!file.open(QIODevice::ReadOnly))
+            return tr("The new file could not be read.");
+        const QByteArray written = file.readAll();
+        file.close();
+        auto copy = Exiv2::ImageFactory::open(reinterpret_cast<const Exiv2::byte *>(written.constData()),
+                                              size_t(written.size()));
+        if (!copy.get())
+            return tr("This file format cannot hold metadata.");
+        copy->readMetadata();
+        copy->setExifData(original->exifData());
+        copy->setIptcData(original->iptcData());
+        copy->setXmpData(original->xmpData());
+
+        Exiv2::ExifData &exif = copy->exifData();
+        exif["Exif.Image.Orientation"] = uint16_t(1);
+        for (const char *key : {"Exif.Photo.PixelXDimension", "Exif.Photo.PixelYDimension"}) {
+            const auto it = exif.findKey(Exiv2::ExifKey(key));
+            if (it != exif.end())
+                exif.erase(it);
+        }
+        if (newSize.isValid()) {
+            exif["Exif.Photo.PixelXDimension"] = uint32_t(newSize.width());
+            exif["Exif.Photo.PixelYDimension"] = uint32_t(newSize.height());
+        }
+        Exiv2::ExifThumb(exif).erase(); // the preview still shows the old picture
+        copy->writeMetadata();
+
+        Exiv2::BasicIo &io = copy->io();
+        const Exiv2::byte *bytes = io.mmap();
+        if (!bytes)
+            return tr("The metadata could not be prepared.");
+        QSaveFile out(target);
+        if (!out.open(QIODevice::WriteOnly)) {
+            io.munmap();
+            return out.errorString();
+        }
+        out.write(reinterpret_cast<const char *>(bytes), qint64(io.size()));
+        io.munmap();
+        return out.commit() ? QString() : out.errorString();
+    } catch (const std::exception &error) {
+        return tr("The metadata could not be copied: %1").arg(QString::fromUtf8(error.what()));
+    }
+#else
+    Q_UNUSED(source) Q_UNUSED(target) Q_UNUSED(newSize)
+    return tr("This build of Revelio cannot copy metadata.");
+#endif
+}
+
+ExifSummary readExifSummary(const QString &path)
+{
+    ExifSummary summary;
+#ifdef REVELIO_HAVE_EXIV2
+    const FileBytes bytes(path, 768 * 1024);
+    if (bytes.isEmpty())
+        return summary;
+    try {
+        auto image = Exiv2::ImageFactory::open(bytes.data(), bytes.size());
+        if (!image.get())
+            return summary;
+        image->readMetadata();
+        const Exiv2::ExifData &exif = image->exifData();
+        auto text = [&exif](const char *key) {
+            const auto it = exif.findKey(Exiv2::ExifKey(key));
+            return it == exif.end() ? QString() : QString::fromStdString(it->toString()).trimmed();
+        };
+        for (const char *key : {"Exif.Photo.DateTimeOriginal", "Exif.Image.DateTime"}) {
+            const QDateTime when = QDateTime::fromString(text(key), QStringLiteral("yyyy:MM:dd HH:mm:ss"));
+            if (when.isValid()) {
+                summary.captured = when;
+                break;
+            }
+        }
+        summary.camera = (text("Exif.Image.Make") + QLatin1Char(' ') + text("Exif.Image.Model")).trimmed();
+        summary.lens = text("Exif.Photo.LensModel");
+        summary.hasGps = exif.findKey(Exiv2::ExifKey("Exif.GPSInfo.GPSLatitude")) != exif.end();
+    } catch (const std::exception &) {
+    }
+#else
+    Q_UNUSED(path)
+#endif
+    return summary;
 }
 
 std::optional<std::pair<double, double>> gpsPosition(const QString &path)
