@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+cmake_minimum_required(VERSION 3.22)
+
+include(cmake/Version.cmake)
+project(Revelio VERSION ${REVELIO_VERSION_NUMBER} LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# 6.4 is the oldest Qt we build against (Ubuntu 24.04 packages).
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Svg Network PrintSupport)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Qt6 6.4 REQUIRED COMPONENTS DBus)
+endif()
+qt_standard_project_setup()
+
+qt_add_library(revelio_core STATIC
+    src/animator.cpp src/animator.h
+    src/dialogs.cpp src/dialogs.h
+    src/fileops.cpp src/fileops.h
+    src/tools.cpp src/tools.h
+    src/imageloader.cpp src/imageloader.h
+    src/imageview.cpp src/imageview.h
+    src/mainwindow.cpp src/mainwindow.h
+    src/metadata.cpp src/metadata.h
+    src/playlist.cpp src/playlist.h)
+target_include_directories(revelio_core PUBLIC src)
+target_link_libraries(revelio_core PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network Qt6::PrintSupport)
+if(TARGET Qt6::DBus)
+    target_link_libraries(revelio_core PRIVATE Qt6::DBus)
+endif()
+include(cmake/Exiv2.cmake)
+
+qt_add_executable(revelio src/main.cpp)
+target_compile_definitions(revelio PRIVATE REVELIO_VERSION="${REVELIO_VERSION_TEXT}")
+target_link_libraries(revelio PRIVATE revelio_core)
+qt_add_resources(revelio app_icon PREFIX "/" FILES icon/icon.png)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
+
+include(GNUInstallDirs)
+
+# Windows and macOS packages carry Qt with them, which needs Qt 6.5 to arrange.
+# Plain builds work with older Qt; installing or packaging them must not.
+if((APPLE OR WIN32) AND Qt6_VERSION VERSION_LESS 6.5)
+    message(WARNING "Qt ${Qt6_VERSION}: this build cannot be packaged (Qt 6.5 or later is needed)")
+    install(CODE "message(FATAL_ERROR \"Packaging needs Qt 6.5 or later, not ${Qt6_VERSION}\")")
+endif()
+
+if(APPLE)
+    # Oldest macOS the app declares; Qt itself sets the real floor.
+    if(CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(REVELIO_MACOS_MINIMUM ${CMAKE_OSX_DEPLOYMENT_TARGET})
+    elseif(Qt6_VERSION VERSION_GREATER_EQUAL 6.12)
+        set(REVELIO_MACOS_MINIMUM 14.0)
+    else()
+        set(REVELIO_MACOS_MINIMUM 13.0)
+    endif()
+    set_source_files_properties(icon/icon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(revelio PRIVATE icon/icon.icns)
+    set_target_properties(revelio PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/packaging/Info.plist.in
+        OUTPUT_NAME Revelio
+        MACOSX_BUNDLE_BUNDLE_NAME Revelio
+        MACOSX_BUNDLE_GUI_IDENTIFIER io.github.pyprism.Revelio
+        MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+        MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+        MACOSX_BUNDLE_ICON_FILE icon.icns)
+    install(TARGETS revelio BUNDLE DESTINATION .)
+    install(FILES LICENSE README.md packaging/THIRD-PARTY.md DESTINATION .)
+    install(DIRECTORY packaging/licenses DESTINATION .)
+    if(Qt6_VERSION VERSION_GREATER_EQUAL 6.5)
+        qt_generate_deploy_app_script(TARGET revelio OUTPUT_SCRIPT deploy_script)
+        install(SCRIPT ${deploy_script})
+    endif()
+    # macdeployqt modifies binaries, so apply the ad-hoc signature afterwards.
+    # Apple Silicon refuses to run binaries without any signature.
+    install(CODE [[
+        execute_process(
+            COMMAND codesign --force --deep --sign - "${CMAKE_INSTALL_PREFIX}/Revelio.app"
+            COMMAND_ERROR_IS_FATAL ANY)
+    ]])
+elseif(WIN32)
+    set_target_properties(revelio PROPERTIES WIN32_EXECUTABLE TRUE)
+    target_sources(revelio PRIVATE packaging/revelio.rc)
+    install(TARGETS revelio RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES LICENSE README.md packaging/THIRD-PARTY.md DESTINATION .)
+    install(DIRECTORY packaging/licenses DESTINATION .)
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_BINDIR})
+    include(InstallRequiredSystemLibraries)
+    if(Qt6_VERSION VERSION_GREATER_EQUAL 6.5)
+        qt_generate_deploy_app_script(TARGET revelio OUTPUT_SCRIPT deploy_script)
+        install(SCRIPT ${deploy_script})
+    endif()
+else()
+    install(TARGETS revelio RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES packaging/io.github.pyprism.Revelio.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES icon/icon.png
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/512x512/apps
+        RENAME io.github.pyprism.Revelio.png)
+    install(FILES LICENSE README.md packaging/THIRD-PARTY.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
+    install(DIRECTORY packaging/licenses DESTINATION ${CMAKE_INSTALL_DOCDIR})
+endif()
+
+set(CPACK_PACKAGE_NAME revelio)
+set(CPACK_PACKAGE_VENDOR "Revelio project")
+set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Lightweight, memory-efficient image viewer")
+set(CPACK_PACKAGE_CONTACT "Ashutosh Das <pyprism@users.noreply.github.com>")
+set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+set(CPACK_PACKAGE_INSTALL_DIRECTORY Revelio)
+set(CPACK_PACKAGE_EXECUTABLES revelio Revelio)
+
+set(CPACK_DMG_VOLUME_NAME Revelio)
+# The GPL is not an end-user agreement; do not prompt for it when mounting.
+set(CPACK_DMG_SLA_USE_RESOURCE_FILE_LICENSE OFF)
+set(CPACK_NSIS_DISPLAY_NAME Revelio)
+set(CPACK_NSIS_PACKAGE_NAME Revelio)
+set(CPACK_NSIS_MUI_ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon/icon.ico")
+set(CPACK_NSIS_INSTALLED_ICON_NAME "bin\\\\revelio.exe")
+set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
+
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_DEBIAN_PACKAGE_SECTION graphics)
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS qt6-image-formats-plugins)
+set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+set(CPACK_RPM_PACKAGE_LICENSE GPL-2.0-or-later)
+# Fedora does not install weak dependencies of this kind by default; WebP and
+# TIFF support must not depend on that.
+set(CPACK_RPM_PACKAGE_REQUIRES qt6-qtimageformats)
+
+include(CPack)
