@@ -5,6 +5,7 @@
 #include "metadata.h"
 #include "settingsio.h"
 
+#include <cstdio>
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
@@ -119,7 +120,8 @@ int main(int argc, char *argv[])
         buffer.open(QIODevice::ReadOnly);
         const QByteArray format = QImageReader(&buffer).format();
         if (format.isEmpty()) {
-            qCritical("Standard input is not an image Revelio can read.");
+            // Plain stderr: the logging of some distributions goes to the journal instead.
+            std::fputs("Standard input is not an image Revelio can read.\n", stderr);
             return 1;
         }
         standardInput.setFileTemplate(QDir::temp().filePath(

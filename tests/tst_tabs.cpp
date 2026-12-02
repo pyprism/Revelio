@@ -433,10 +433,12 @@ private slots:
         TestServer web;
         MainWindow window;
         window.show();
+        answerBox(QMessageBox::Ok); // a failure would otherwise block here; its text is kept
         qInfo("window shown after %lld ms", clock.elapsed());
         window.openUrl(QUrl(web.base() + "/pic.png"), false);
         qInfo("openUrl returned after %lld ms (requests so far: %d)", clock.elapsed(), int(web.requests.size()));
-        QTRY_COMPARE_WITH_TIMEOUT(title(window), QStringLiteral("pic.png"), 10000);
+        QTRY_VERIFY2_WITH_TIMEOUT(title(window) == QStringLiteral("pic.png"),
+                                  qPrintable("title " + title(window) + ", message: " + m_lastBox), 10000);
         QTRY_VERIFY(view(window)->hasImage());
         QCOMPARE(view(window)->imageSize(), QSize(40, 30));
         QCOMPARE(web.requests.size(), 1);
