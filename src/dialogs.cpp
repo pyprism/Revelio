@@ -3,6 +3,7 @@
 
 #include "dialogs.h"
 
+#include "extraformats.h"
 #include "imageloader.h"
 #include "imageview.h"
 
@@ -149,6 +150,8 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &actions, QWidget *parent)
         check(tr("Show file name during slideshow"), "slideshow/name", false),
         check(tr("Confirm before moving to trash"), "confirm/trash", false),
         check(tr("Reopen the last image on start"), "session/reopen", false),
+        check(tr("Restore windows and tabs on start (as they were at the last change)"),
+              "session/restoreTabs", false),
         check(tr("Open new files in the running window"), "session/singleInstance", false)};
 
     auto *table = new QTableWidget(actions.size(), 2);
@@ -235,7 +238,7 @@ DuplicatesDialog::DuplicatesDialog(const Duplicates::Groups &groups, QWidget *pa
     for (const QStringList &group : groups) {
         auto *parentItem = new QTreeWidgetItem(tree, {tr("Group %1").arg(++number)});
         for (const QString &path : group) {
-            const QSize size = QImageReader(path).size(); // reads the header only
+            const QSize size = ExtraFormats::pictureSize(path);
             auto *item = new QTreeWidgetItem(parentItem,
                 {QDir::toNativeSeparators(path),
                  QLocale().formattedDataSize(QFileInfo(path).size()),
