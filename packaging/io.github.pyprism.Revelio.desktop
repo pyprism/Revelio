@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Revelio
+GenericName=Image Viewer
+Comment=Lightweight, memory-efficient image viewer
+Exec=revelio %F
+Icon=io.github.pyprism.Revelio
+Terminal=false
+Categories=Graphics;Viewer;
+MimeType=image/jpeg;image/png;image/gif;image/webp;image/bmp;image/tiff;image/svg+xml;image/x-icon;image/x-tga;
