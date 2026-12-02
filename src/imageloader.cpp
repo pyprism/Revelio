@@ -3,6 +3,7 @@
 
 #include "imageloader.h"
 
+#include "extraformats.h"
 #include "metadata.h"
 
 #include <QColorSpace>
@@ -239,6 +240,22 @@ LoadResult ImageLoader::decode(const QString &path, const QSize &bound, int page
     if (!info.isFile() || !info.isReadable()) {
         result.error = tr("File cannot be read.");
         result.metadata = readMetadata(result);
+        return result;
+    }
+
+    // Formats Qt has no reader for: the system, libraries, or our own readers.
+    if (ExtraFormats::isExtra(path)) {
+        QString problem;
+        QSize full;
+        QImage image = ExtraFormats::read(path, bound, &full, &problem);
+        result.format = info.suffix().toLower().toLatin1();
+        if (image.isNull()) {
+            result.error = problem.isEmpty() ? tr("This image could not be read.") : problem;
+        } else {
+            result.image = image;
+            result.fullSize = full.isValid() ? full : image.size();
+        }
+        result.metadata = withMetadata ? readMetadata(result) : MetadataRows();
         return result;
     }
 
