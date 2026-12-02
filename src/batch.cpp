@@ -3,6 +3,7 @@
 
 #include "batch.h"
 
+#include "extraformats.h"
 #include "fileops.h"
 
 #include <QComboBox>
@@ -62,12 +63,11 @@ QString checkNames(const QStringList &paths, const QStringList &newNames)
 
 QString convert(const QString &source, const ConvertOptions &options, QString *written)
 {
-    QImageReader reader(source);
-    reader.setAutoTransform(true);
-    QImage image = reader.read();
+    QString readError;
+    QImage image = ExtraFormats::loadAny(source, 0, &readError);
     if (image.isNull())
         return QObject::tr("%1 could not be read: %2")
-            .arg(QDir::toNativeSeparators(source), reader.errorString());
+            .arg(QDir::toNativeSeparators(source), readError);
     if (options.rotate % 360 != 0)
         image = image.transformed(QTransform().rotate(options.rotate % 360));
     if (options.longSide > 0 && qMax(image.width(), image.height()) > options.longSide)
