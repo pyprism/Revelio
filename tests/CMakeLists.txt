@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
 
-foreach(name core mainwindow features actions regressions)
+foreach(name core mainwindow features actions regressions extras robust bench)
     qt_add_executable(tst_${name} tst_${name}.cpp)
     target_link_libraries(tst_${name} PRIVATE revelio_core Qt6::Test)
     target_compile_definitions(tst_${name} PRIVATE TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
@@ -9,6 +9,15 @@ foreach(name core mainwindow features actions regressions)
     if(REVELIO_WITH_EXIV2)
         target_compile_definitions(tst_${name} PRIVATE REVELIO_HAVE_EXIV2)
     endif()
-    add_test(NAME ${name} COMMAND tst_${name})
-    set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_test(NAME ${name} COMMAND tst_${name} -v2)
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QTEST_FUNCTION_TIMEOUT=90000")
 endforeach()
+
+# The real program, for the command-line tests.
+qt_add_executable(tst_cli tst_cli.cpp)
+target_link_libraries(tst_cli PRIVATE Qt6::Test Qt6::Gui)
+target_compile_definitions(tst_cli PRIVATE REVELIO_EXE="$<TARGET_FILE:revelio>")
+add_dependencies(tst_cli revelio)
+set_target_properties(tst_cli PROPERTIES MACOSX_BUNDLE FALSE WIN32_EXECUTABLE FALSE)
+add_test(NAME cli COMMAND tst_cli -v2)
+set_tests_properties(cli PROPERTIES ENVIRONMENT "QTEST_FUNCTION_TIMEOUT=90000")
