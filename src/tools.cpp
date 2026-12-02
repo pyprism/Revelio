@@ -3,6 +3,8 @@
 
 #include "tools.h"
 
+#include "extraformats.h"
+
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -221,13 +223,7 @@ Duplicates::Groups Duplicates::similar(const QStringList &files, int distance,
     for (const QString &path : distinct) {
         if (cancel && cancel->load())
             return {};
-        QImageReader reader(path);
-        reader.setDecideFormatFromContent(true);
-        reader.setAutoTransform(true);
-        const QSize size = reader.size();
-        if (size.width() > 256 || size.height() > 256)
-            reader.setScaledSize(size.scaled(256, 256, Qt::KeepAspectRatio).expandedTo({9, 8}));
-        const QImage image = reader.read();
+        const QImage image = ExtraFormats::loadAny(path, 256);
         if (image.isNull())
             continue;
         const Signature signature = signatureOf(path, image);
