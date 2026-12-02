@@ -3,10 +3,11 @@
 
 #pragma once
 
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
-enum class SortKey { Name, Modified, Size, Created, Dimensions, Type };
+enum class SortKey { Name, Modified, Size, Created, Dimensions, Type, Captured };
 
 struct ScanOptions
 {
@@ -24,6 +25,9 @@ public:
     static QStringList scanDirectory(const QString &directory, const ScanOptions &options);
     static void sort(QStringList &files, SortKey key, bool descending);
     static bool isSupported(const QString &path);
+    // Formats (file suffixes) that the user switched off in the preferences.
+    static void setDisabledFormats(const QSet<QByteArray> &suffixes);
+    static QSet<QByteArray> disabledFormats();
 
     void set(const QStringList &files, const QString &current = QString());
     void clear();
