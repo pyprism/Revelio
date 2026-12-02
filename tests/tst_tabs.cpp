@@ -542,8 +542,9 @@ private slots:
             window.show();
             window.openUrl(QUrl(web.base() + "/pic.png"), false);
             QTRY_COMPARE_WITH_TIMEOUT(title(window), QStringLiteral("pic.png"), 10000);
+            QTRY_VERIFY_WITH_TIMEOUT(!view(window)->path().isEmpty()
+                                         && QFileInfo::exists(view(window)->path()), 10000);
             path = view(window)->path();
-            QVERIFY(QFileInfo::exists(path));
         }
         QVERIFY(!QFileInfo::exists(path));
     }

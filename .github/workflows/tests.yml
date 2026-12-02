@@ -61,4 +61,4 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
-        run: ctest --test-dir build --output-on-failure --timeout 300
+        run: ctest --test-dir build --output-on-failure --timeout 300 || { for f in build/testlogs/*.log; do echo "::group::$f"; cat "$f"; echo "::endgroup::"; done; exit 1; }

@@ -86,7 +86,7 @@ jobs:
           cmake --build build --config Release --parallel
 
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C Release --output-on-failure || { for f in build/testlogs/*.log; do echo "::group::$f"; cat "$f"; echo "::endgroup::"; done; exit 1; }
 
       - name: Package DMG
         if: runner.os == 'macOS'
@@ -189,7 +189,7 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Bad tag: $version"; exit 1; }
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DREVELIO_VERSION="$version"
           cmake --build build --parallel
-          ctest --test-dir build --output-on-failure
+          ctest --test-dir build --output-on-failure || { for f in build/testlogs/*.log; do echo "::group::$f"; cat "$f"; echo "::endgroup::"; done; exit 1; }
           cd build
           cpack -G "$(echo '${{ matrix.format }}' | tr '[:lower:]' '[:upper:]')"
           mkdir ../dist

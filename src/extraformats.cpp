@@ -624,7 +624,7 @@ QImage ExtraFormats::rawPreview(const QString &path, QString *error)
         int orientation = 1;
         const auto it = file->exifData().findKey(Exiv2::ExifKey("Exif.Image.Orientation"));
         if (it != file->exifData().end())
-            orientation = int(it->toInt64());
+            orientation = QString::fromStdString(it->toString()).toInt(); // toLong/toInt64 differ between Exiv2 versions
         QTransform transform;
         switch (orientation) {
         case 2: transform.scale(-1, 1); break;
