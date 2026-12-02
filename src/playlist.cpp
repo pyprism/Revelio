@@ -3,6 +3,7 @@
 
 #include "playlist.h"
 
+#include "extraformats.h"
 #include "metadata.h"
 
 #include <QCollator>
@@ -51,7 +52,7 @@ bool Playlist::isSupported(const QString &path)
         return QSet<QByteArray>(list.begin(), list.end());
     }();
     const QByteArray suffix = QFileInfo(path).suffix().toLower().toLatin1();
-    if (!formats.contains(suffix))
+    if (!formats.contains(suffix) && !ExtraFormats::isExtraSuffix(QString::fromLatin1(suffix)))
         return false;
     const QMutexLocker locker(&disabledLock());
     return !disabledSet().contains(suffix);
@@ -113,7 +114,7 @@ void Playlist::sort(QStringList &files, SortKey key, bool descending)
             entry.value = info.birthTime().toMSecsSinceEpoch();
             break;
         case SortKey::Dimensions: {
-            const QSize size = QImageReader(path).size(); // reads the header only
+            const QSize size = ExtraFormats::pictureSize(path);
             entry.value = qint64(size.width()) * size.height();
             break;
         }
