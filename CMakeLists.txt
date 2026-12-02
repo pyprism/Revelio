@@ -19,6 +19,9 @@ qt_add_library(revelio_core STATIC
     src/batch.cpp src/batch.h
     src/contactsheet.cpp src/contactsheet.h
     src/dialogs.cpp src/dialogs.h
+    src/extraformats.cpp src/extraformats.h
+    src/extraformats_libs.cpp
+    src/extraformats_system.cpp
     src/fileops.cpp src/fileops.h
     src/tools.cpp src/tools.h
     src/imagefilter.cpp src/imagefilter.h
@@ -27,6 +30,8 @@ qt_add_library(revelio_core STATIC
     src/mainwindow.cpp src/mainwindow.h
     src/mainwindow_browse.cpp
     src/mainwindow_batch.cpp
+    src/mainwindow_tabs.cpp
+    src/mainwindow_url.cpp
     src/mainwindow_view.cpp
     src/metadata.cpp src/metadata.h
     src/playlist.cpp src/playlist.h
@@ -38,6 +43,47 @@ if(TARGET Qt6::DBus)
     target_link_libraries(revelio_core PRIVATE Qt6::DBus)
 endif()
 include(cmake/Exiv2.cmake)
+
+# More image formats. macOS and Windows read them with the system's codecs. Elsewhere the
+# libraries below are used when they are installed (each is optional).
+if(APPLE)
+    find_library(IMAGEIO_FRAMEWORK ImageIO REQUIRED)
+    find_library(COREGRAPHICS_FRAMEWORK CoreGraphics REQUIRED)
+    find_library(COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
+    target_link_libraries(revelio_core PRIVATE ${IMAGEIO_FRAMEWORK} ${COREGRAPHICS_FRAMEWORK}
+                          ${COREFOUNDATION_FRAMEWORK})
+elseif(WIN32)
+    target_link_libraries(revelio_core PRIVATE windowscodecs ole32)
+else()
+    option(REVELIO_WITH_AVIF "Read AVIF with libavif if it is installed" ON)
+    option(REVELIO_WITH_JXL "Read JPEG XL with libjxl if it is installed" ON)
+    option(REVELIO_WITH_EXR "Read OpenEXR with OpenEXR if it is installed" ON)
+    if(REVELIO_WITH_AVIF)
+        find_package(libavif CONFIG QUIET)
+        if(libavif_FOUND)
+            target_link_libraries(revelio_core PRIVATE avif)
+            target_compile_definitions(revelio_core PRIVATE REVELIO_HAVE_AVIF)
+        endif()
+    endif()
+    if(REVELIO_WITH_JXL)
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(LIBJXL IMPORTED_TARGET libjxl)
+            if(LIBJXL_FOUND)
+                target_link_libraries(revelio_core PRIVATE PkgConfig::LIBJXL)
+                target_compile_definitions(revelio_core PRIVATE REVELIO_HAVE_JXL)
+            endif()
+        endif()
+    endif()
+    if(REVELIO_WITH_EXR)
+        find_package(OpenEXR CONFIG QUIET)
+        if(OpenEXR_FOUND)
+            target_link_libraries(revelio_core PRIVATE OpenEXR::OpenEXR)
+            target_compile_definitions(revelio_core PRIVATE REVELIO_HAVE_EXR)
+        endif()
+    endif()
+endif()
+message(STATUS "More image formats: AVIF=${libavif_FOUND} JXL=${LIBJXL_FOUND} EXR=${OpenEXR_FOUND}")
 
 qt_add_executable(revelio src/main.cpp)
 target_compile_definitions(revelio PRIVATE REVELIO_VERSION="${REVELIO_VERSION_TEXT}")
