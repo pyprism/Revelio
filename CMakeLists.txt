@@ -203,6 +203,11 @@ foreach(_ext IN LISTS _associations)
         "DeleteRegValue HKLM \"Software\\Classes\\.${_ext}\\OpenWithProgids\" \"Revelio.Image\"\n")
 endforeach()
 string(APPEND _nsis_install "System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'\n")
+# CPack writes these values into a script unescaped, so backslashes and quotes are escaped here.
+foreach(_var _nsis_install _nsis_uninstall)
+    string(REPLACE "\\" "\\\\" ${_var} "${${_var}}")
+    string(REPLACE "\"" "\\\"" ${_var} "${${_var}}")
+endforeach()
 set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "${_nsis_install}")
 set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS "${_nsis_uninstall}")
 

@@ -22,6 +22,7 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QElapsedTimer>
 #include <QTest>
 #include <QTimer>
 
@@ -427,10 +428,14 @@ private slots:
 
     void anImageIsDownloadedAndShown()
     {
+        QElapsedTimer clock;
+        clock.start();
         TestServer web;
         MainWindow window;
         window.show();
+        qInfo("window shown after %lld ms", clock.elapsed());
         window.openUrl(QUrl(web.base() + "/pic.png"), false);
+        qInfo("openUrl returned after %lld ms (requests so far: %d)", clock.elapsed(), int(web.requests.size()));
         QTRY_COMPARE_WITH_TIMEOUT(title(window), QStringLiteral("pic.png"), 10000);
         QTRY_VERIFY(view(window)->hasImage());
         QCOMPARE(view(window)->imageSize(), QSize(40, 30));

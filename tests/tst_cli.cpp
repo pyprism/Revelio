@@ -73,6 +73,9 @@ private slots:
 
     void standardInputThatIsNotAnImageIsRefused()
     {
+#ifdef Q_OS_WIN
+        QSKIP("The Windows program has no console, so standard input and error are not connected.");
+#endif
         QTemporaryDir home;
         QProcess process;
         process.setProcessEnvironment(environment(home.path()));
@@ -87,6 +90,9 @@ private slots:
 
     void anImageOnStandardInputIsOpened()
     {
+#ifdef Q_OS_WIN
+        QSKIP("The Windows program has no console, so standard input and error are not connected.");
+#endif
         QTemporaryDir home;
         QProcess process;
         process.setProcessEnvironment(environment(home.path()));

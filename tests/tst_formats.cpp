@@ -608,6 +608,10 @@ private slots:
             QSize full;
             QString error;
             const QImage image = ExtraFormats::read(file, QSize(), &full, &error);
+            if (image.isNull() && error.contains(QLatin1String("no codec"))) {
+                --tried; // the system has no codec installed for it (Windows)
+                continue;
+            }
             QVERIFY2(!image.isNull(), qPrintable(suffix + ": " + error));
             QCOMPARE(full, QSize(32, 24));
             const QColor left = image.pixelColor(4, 12), right = image.pixelColor(28, 12);

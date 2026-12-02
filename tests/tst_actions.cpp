@@ -28,6 +28,11 @@
 #include <QTest>
 #include <QTimer>
 #include <QToolBar>
+
+#ifdef Q_OS_WIN
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 #include <QTreeWidget>
 
 class ActionTest : public QObject
@@ -122,6 +127,10 @@ private slots:
         QVERIFY(solid(10, 10, Qt::green).save(m_dir.filePath("b.png")));
         QVERIFY(solid(10, 10, Qt::green).save(m_dir.filePath("c.png")));
         QVERIFY(solid(10, 10, Qt::green).save(m_dir.filePath(".hidden.png")));
+#ifdef Q_OS_WIN
+        // A leading dot hides nothing on Windows; the attribute does.
+        SetFileAttributesW(reinterpret_cast<LPCWSTR>(m_dir.filePath(".hidden.png").utf16()), FILE_ATTRIBUTE_HIDDEN);
+#endif
         // b is the oldest, then c, then a.
         const QDateTime now = QDateTime::currentDateTime();
         const std::pair<const char *, int> ages[] = {{"a.png", 1}, {"b.png", 30}, {"c.png", 20}};
