@@ -27,7 +27,12 @@ bool isSameFile(const QString &a, const QString &b);
 QString copySuggestion(const QString &source);
 void showInFileManager(const QString &path);
 // Centers the image on the page, as large as it fits.
-void print(const QImage &image, QPrinter *printer);
-bool printToPdf(const QImage &image, const QString &destination);
+// How a picture is placed on paper: Fit shows all of it, Fill covers the page and
+// crops, Custom uses a percentage of its actual size (at 96 pixels per inch).
+enum class PrintScale { Fit, Fill, Custom };
+void print(const QImage &image, QPrinter *printer, PrintScale scale = PrintScale::Fit,
+           int percent = 100);
+bool printToPdf(const QImage &image, const QString &destination,
+                PrintScale scale = PrintScale::Fit, int percent = 100);
 
 } // namespace FileOps
