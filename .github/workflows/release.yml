@@ -74,6 +74,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgl1-mesa-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
             libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libfontconfig1 libdbus-1-3
+          # AVIF, JPEG XL and OpenEXR are optional; the build uses them if they are installed.
+          sudo apt-get install -y libavif-dev libjxl-dev libopenexr-dev || echo "Optional image libraries not installed"
 
       - name: Build
         run: |
@@ -162,11 +164,12 @@ jobs:
         if: matrix.format == 'deb'
         run: |
           apt-get update
-          apt-get install -y build-essential cmake file git qt6-base-dev qt6-svg-dev qt6-image-formats-plugins libexiv2-dev pkg-config libgl1-mesa-dev
+          apt-get install -y build-essential cmake file git qt6-base-dev qt6-svg-dev qt6-image-formats-plugins libexiv2-dev pkg-config libgl1-mesa-dev \
+            libavif-dev libjxl-dev libopenexr-dev
 
       - name: Install dependencies (rpm)
         if: matrix.format == 'rpm'
-        run: dnf install -y gcc-c++ cmake make git rpm-build qt6-qtbase-devel qt6-qtsvg-devel qt6-qtimageformats exiv2-devel
+        run: dnf install -y gcc-c++ cmake make git rpm-build qt6-qtbase-devel qt6-qtsvg-devel qt6-qtimageformats exiv2-devel libavif-devel libjxl-devel OpenEXR-devel
 
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
