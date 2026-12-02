@@ -17,6 +17,7 @@
 #include <QFile>
 #include <QSettings>
 #include <QTemporaryFile>
+#include <QUrl>
 
 namespace {
 
@@ -131,13 +132,24 @@ int main(int argc, char *argv[])
         paths.removeAll(QStringLiteral("-"));
         paths.prepend(standardInput.fileName());
     }
+    // Web addresses are not files; they are opened (after a question) once the window is up.
+    QStringList urls;
+    for (auto it = paths.begin(); it != paths.end();) {
+        if (it->startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
+            || it->startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
+            urls << *it;
+            it = paths.erase(it);
+        } else {
+            ++it;
+        }
+    }
     for (QString &path : paths)
         path = QFileInfo(path).absoluteFilePath(); // a running instance has another cwd
 
     const QSettings settings;
     const bool single = settings.value("session/singleInstance", false).toBool()
                         && !parser.isSet(QStringLiteral("new-window"));
-    if (single && sendToRunningInstance(paths))
+    if (single && sendToRunningInstance(paths + urls))
         return 0;
 
     MainWindow window;
@@ -162,12 +174,18 @@ int main(int argc, char *argv[])
     if (parser.isSet(QStringLiteral("fullscreen")))
         window.enterFullScreen();
 
-    if (paths.isEmpty() && settings.value("session/reopen", false).toBool()) {
+    bool restored = false;
+    if (paths.isEmpty() && urls.isEmpty() && settings.value("session/restoreTabs", false).toBool())
+        restored = window.restoreSession();
+    if (!restored && paths.isEmpty() && urls.isEmpty()
+        && settings.value("session/reopen", false).toBool()) {
         const QString last = settings.value("session/last").toString();
         if (QFileInfo::exists(last))
             paths << last;
     }
     window.open(paths);
+    if (!urls.isEmpty())
+        window.openUrl(QUrl(urls.first()));
 
     const double zoom = parser.value(QStringLiteral("zoom")).toDouble();
     const int interval = parser.value(QStringLiteral("slideshow-interval")).toInt();
