@@ -6,6 +6,8 @@
 #include "metadata.h"
 
 #include <QColorSpace>
+
+#include <atomic>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFileInfo>
@@ -16,6 +18,28 @@
 #ifdef Q_OS_MACOS
 #include <sys/mman.h>
 #endif
+
+namespace {
+std::atomic_bool &colorManagedFlag()
+{
+    static std::atomic_bool flag{true};
+    return flag;
+}
+bool colorManaged()
+{
+    return colorManagedFlag();
+}
+}
+
+void ImageLoader::setColorManagement(bool enabled)
+{
+    colorManagedFlag() = enabled;
+}
+
+bool ImageLoader::colorManagement()
+{
+    return colorManagedFlag();
+}
 
 namespace {
 
@@ -283,8 +307,15 @@ LoadResult ImageLoader::decode(const QString &path, const QSize &bound, int page
             result.fullSize = result.image.size();
         // Convert embedded color profiles to sRGB for display.
         const QColorSpace srgb(QColorSpace::SRgb);
-        if (result.image.colorSpace().isValid() && result.image.colorSpace() != srgb)
-            result.image.convertToColorSpace(srgb);
+        if (result.image.colorSpace().isValid()) {
+            const QColorSpace space = result.image.colorSpace();
+            result.profileName = space.description().isEmpty() ? QStringLiteral("embedded profile")
+                                                               : space.description();
+            if (colorManaged() && space != srgb) {
+                result.image.convertToColorSpace(srgb);
+                result.profileApplied = true;
+            }
+        }
     }
     if (withMetadata)
         result.metadata = readMetadata(result);
