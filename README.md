@@ -8,6 +8,8 @@ Lightweight, memory-efficient, cross-platform image viewer written in Qt/C++.
 
 **Browsing**
 - Open files, folders, drag and drop, recent items, standard input (`revelio -`), command line
+- Tabs, each with its own folder, filter and position; windows and tabs can be restored on start
+- Open an image from an http or https address (asks first; nothing else ever uses the network)
 - Natural order; sort by name, modified or created date, EXIF date taken, size, dimensions or type
 - Filter and search by name, extension, date, size, dimensions, shape and camera; saved searches
 - File list panel, favorites (images and folders), subfolders, automatic pickup of folder changes
@@ -37,6 +39,23 @@ Lightweight, memory-efficient, cross-platform image viewer written in Qt/C++.
 - Low-memory and power-saving modes; choose which image formats are shown
 - Export and import settings; portable mode (`--portable`, or a file named `revelio.portable` next to the program)
 
+## Image formats
+
+Whatever Qt's image plugins read (JPEG, PNG, GIF, BMP, ICO, TGA, WebP and TIFF with the Qt Image Formats
+add-on, SVG, and HEIC on macOS). Beyond that, tried only for files Qt cannot read:
+
+| Format | macOS | Windows | Linux |
+|---|---|---|---|
+| AVIF, JPEG XL, HEIC | system codecs | system codecs, if the Microsoft Store extensions are installed | libavif, libjxl (when installed at build time) |
+| OpenEXR | system | not yet | OpenEXR (when installed at build time) |
+| Camera RAW (CR2, NEF, ARW, DNG, ORF, RAF, RW2 and more) | full decode by the system | system codec if installed; else the preview | the JPEG preview inside the file |
+| Photoshop (flattened), DDS, Radiance HDR | system | built in | built in |
+
+RAW files are shown through the full-size JPEG preview that nearly every camera stores in them unless the
+system decodes RAW itself; Revelio does not develop RAW data. HDR pictures (EXR, Radiance) are tone mapped.
+Files in these formats browse, sort, filter, convert and compare like any other. **Tools > Image Formats**
+shows what a particular build can read.
+
 Images are decoded at screen size and in full only when zoomed in.
 
 ## Install
@@ -56,7 +75,7 @@ Requires CMake 3.22+, a C++17 compiler and Qt 6.4+ with the Widgets, SVG, Networ
 PrintSupport modules (and DBus on Linux). WebP and TIFF need Qt Image Formats.
 If Exiv2 is not installed, its source is downloaded and built on first configure, so that step
 needs network access (`-DREVELIO_WITH_EXIV2=OFF` skips Exiv2; `-DREVELIO_SYSTEM_EXIV2=OFF`
-always builds the downloaded copy). The finished program makes no network connections.
+always builds the downloaded copy). The finished program makes no network connections unless you ask it to open a web address.
 `ccache` and Ninja are used if installed.
 
 ```bash
@@ -74,6 +93,7 @@ Tests: `ctest --test-dir build/Debug --output-on-failure`
 ```
 revelio [options] [files or folders...]
 revelio -                   read one image from standard input
+revelio https://host/a.png  download and open one image, after asking
 ```
 
 Options: `--fullscreen`, `--slideshow`, `--slideshow-interval <seconds>`, `--fit`, `--zoom <percent>`,
