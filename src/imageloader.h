@@ -30,6 +30,8 @@ struct LoadResult
     int pageCount = 1;                 // multi-page files such as TIFF
     MetadataRows metadata;
     QString error;                     // empty on success
+    QString profileName;               // embedded ICC profile, empty if none
+    bool profileApplied = false;       // converted to sRGB for display
 
     QSize size() const;
     bool isReduced() const;
@@ -54,6 +56,11 @@ public:
     void clearCache();
     void setCacheLimit(int megabytes);
     int cachedCount() const { return m_cache.size(); }
+
+    // When off, embedded color profiles are not applied (for checking an image
+    // as it was stored). On by default. Clear the cache after changing it.
+    static void setColorManagement(bool enabled);
+    static bool colorManagement();
 
     // Metadata means reading the file again; re-decodes of the same file skip it.
     static LoadResult decode(const QString &path, const QSize &bound = QSize(), int page = 0,
