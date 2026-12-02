@@ -154,8 +154,8 @@ void MainWindow::downloadFinished(QNetworkReply *reply, const QUrl &url)
         return;
     }
     // Is it a picture Revelio can show?
-    QImageReader reader(stored);
-    const QByteArray format = reader.format();
+    // Not kept open: Windows cannot rename a file that is still open.
+    const QByteArray format = QImageReader::imageFormat(stored);
     if (format.isEmpty()) {
         fail(tr("That address is not an image Revelio can read."));
         return;
