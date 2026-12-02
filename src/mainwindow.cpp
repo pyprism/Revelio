@@ -39,6 +39,7 @@
 #include <QMimeData>
 #include <QPageSetupDialog>
 #include <QPixmapCache>
+#include <QPushButton>
 #include <QPrintDialog>
 #include <QPrintPreviewDialog>
 #include <QPrinter>
@@ -46,6 +47,7 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStatusBar>
+#include <QStyle>
 #include <QStyleHints>
 #include <QToolBar>
 #include <QTreeWidget>
@@ -116,7 +118,7 @@ MainWindow::MainWindow(QWidget *parent)
 {
     windows().append(this);
     setWindowTitle(QStringLiteral("Revelio"));
-    setCentralWidget(m_view);
+    createTabs();
     setAcceptDrops(true);
     m_status->setObjectName(QStringLiteral("status"));
     m_pixel->setObjectName("pixel");
@@ -126,7 +128,7 @@ MainWindow::MainWindow(QWidget *parent)
         pool->setMaxThreadCount(1);
 
     const QSettings settings;
-    m_options.key = SortKey(qBound(0, settings.value("sort/key", 0).toInt(), 5));
+    m_options.key = SortKey(qBound(0, settings.value("sort/key", 0).toInt(), 6));
     m_options.descending = settings.value("sort/descending", false).toBool();
     m_options.recursive = settings.value("browse/recursive", false).toBool();
     m_options.hidden = settings.value("browse/hidden", false).toBool();
@@ -137,12 +139,21 @@ MainWindow::MainWindow(QWidget *parent)
     m_view->setAccessibleName(tr("Image"));
     m_metadata->setAccessibleName(tr("Image properties"));
     applySettings();
+    {
+        const int fit = qBound(0, settings.value("view/fit", int(ImageView::Fit::Window)).toInt(), 3);
+        m_view->setDefaultView(ImageView::Fit(fit), settings.value("view/zoom", 0.0).toDouble());
+    }
     resize(900, 600);
     restoreGeometry(settings.value("window/geometry").toByteArray());
     restoreState(settings.value("window/state").toByteArray());
 
     connect(&m_loader, &ImageLoader::loaded, this, &MainWindow::imageLoaded);
     connect(m_view, &ImageView::zoomChanged, this, &MainWindow::updateStatus);
+    connect(m_view, &ImageView::frameChanged, this, &MainWindow::updateStatus);
+    connect(m_view, &ImageView::selectionChanged, this, [this] {
+        updateStatus();
+        updateHistogram();
+    });
     connect(m_view, &ImageView::doubleClicked, this, &MainWindow::toggleFullScreen);
     connect(m_view, &ImageView::fullResolutionNeeded, this, [this] {
         if (m_shownPath.isEmpty() || m_view->path() != m_shownPath)
@@ -186,6 +197,11 @@ MainWindow::~MainWindow()
         pool->waitForDone();
     }
     m_filePool.waitForDone(); // never abandon a copy or move half way
+}
+
+QList<MainWindow *> MainWindow::openWindows()
+{
+    return windows();
 }
 
 MainWindow *MainWindow::target()
@@ -235,6 +251,7 @@ void MainWindow::createPanels()
     auto *panel = new QWidget;
     auto *search = new QLineEdit;
     search->setPlaceholderText(tr("Search properties"));
+    search->setAccessibleName(tr("Search properties"));
     search->setClearButtonEnabled(true);
     search->setFocusPolicy(Qt::ClickFocus);
     connect(search, &QLineEdit::textChanged, this, [this](const QString &text) {
@@ -279,6 +296,7 @@ void MainWindow::createActions()
     auto *edit = menuBar()->addMenu(tr("&Edit"));
     auto *view = menuBar()->addMenu(tr("&View"));
     auto *go = menuBar()->addMenu(tr("&Go"));
+    auto *favorites = menuBar()->addMenu(tr("F&avorites"));
     auto *tools = menuBar()->addMenu(tr("&Tools"));
     auto *help = menuBar()->addMenu(tr("&Help"));
     using K = QKeySequence;
@@ -348,13 +366,7 @@ void MainWindow::createActions()
     command(edit, "copyImage", tr("&Copy Image"), {K(Qt::CTRL | Qt::Key_C)}, [this] {
         withFullImage([](const QImage &image) { QApplication::clipboard()->setImage(image); });
     });
-    command(edit, "copyFile", tr("Copy &File"), {}, [this] {
-        if (m_shownPath.isEmpty())
-            return;
-        auto *data = new QMimeData;
-        data->setUrls({QUrl::fromLocalFile(m_shownPath)});
-        QApplication::clipboard()->setMimeData(data);
-    });
+    command(edit, "copyFile", tr("Copy &File"), {}, [this] { copyFileToClipboard(); });
     command(edit, "copyPath", tr("Copy File &Path"), {K(Qt::CTRL | Qt::SHIFT | Qt::Key_C)}, [this] {
         if (!m_shownPath.isEmpty())
             QApplication::clipboard()->setText(QDir::toNativeSeparators(m_shownPath));
@@ -471,6 +483,7 @@ void MainWindow::createActions()
     command(animation, "previousPage", tr("Pre&vious Page"), {K(Qt::CTRL | Qt::Key_PageUp)},
             [page] { page(-1); });
     view->addSeparator();
+    createViewExtras(view, animation);
 
     auto panel = [this, view](QDockWidget *dock, const QString &id, const QString &text,
                               const K &key) {
@@ -518,7 +531,8 @@ void MainWindow::createActions()
     auto *sortMenu = view->addMenu(tr("So&rt By"));
     auto *keys = new QActionGroup(this);
     const QStringList names{tr("Name"), tr("Date Modified"), tr("File Size"),
-                            tr("Date Created"), tr("Dimensions"), tr("File Type")};
+                            tr("Date Created"), tr("Dimensions"), tr("File Type"),
+                            tr("Date Taken (EXIF)")};
     for (int i = 0; i < names.size(); ++i) {
         QAction *action = sortMenu->addAction(names.at(i));
         action->setCheckable(true);
@@ -551,6 +565,9 @@ void MainWindow::createActions()
     // Go
     auto navigate = [this](void (Playlist::*move)()) {
         return [this, move] {
+            // Unreadable files are skipped in the direction of travel.
+            m_stepDirection = move == &Playlist::next ? 1 : move == &Playlist::previous ? -1 : 0;
+            m_skipped = 0;
             (m_playlist.*move)();
             showCurrent();
         };
@@ -580,6 +597,7 @@ void MainWindow::createActions()
         if (!ok)
             return;
         m_playlist.setFilter(text);
+        QSettings().setValue("browse/filter", text);
         showCurrent();
     });
     command(go, "parent", tr("Pare&nt Folder"), {K(Qt::ALT | Qt::Key_Up)}, [this] {
@@ -611,6 +629,10 @@ void MainWindow::createActions()
             QMessageBox::warning(this, tr("Revelio"), out.errorString());
     });
 
+    createTabActions(file, go);
+    createBrowseExtras(file, edit, view, go, favorites, tools);
+    createBatchExtras(file, edit, tools);
+
     command(help, "commands", tr("&Find Command…"), {K(Qt::CTRL | Qt::SHIFT | Qt::Key_P)},
             [this] { findCommand(); });
     command(help, "about", tr("&About Revelio"), {}, [this] { about(); })
@@ -634,9 +656,33 @@ void MainWindow::applySettings()
     const QSettings settings;
     m_view->setBackground(ImageView::Background(settings.value("view/background", 0).toInt()),
                           QColor(settings.value("view/backgroundColor").toString()));
-    m_loader.setCacheLimit(settings.value("cache/images", 192).toInt());
-    m_preload = settings.value("cache/preload", true).toBool();
     m_view->setScrollPans(settings.value("view/scrollPans", false).toBool());
+    const bool managed = settings.value("color/managed", true).toBool();
+    if (managed != ImageLoader::colorManagement()) {
+        ImageLoader::setColorManagement(managed);
+        m_loader.clearCache();
+    }
+    if (QAction *action = findChild<QAction *>("colorManagement"))
+        action->setChecked(managed);
+    applyMemoryMode();
+    m_view->setScrollBars(settings.value("view/scrollBars", true).toBool());
+    m_view->setBorder(settings.value("view/border", 0).toInt());
+    const QColor accent(settings.value("view/accent").toString());
+    QPalette palette = QGuiApplication::palette();
+    if (accent.isValid()) {
+        palette.setColor(QPalette::Highlight, accent);
+        palette.setColor(QPalette::HighlightedText,
+                         accent.lightnessF() > 0.55 ? Qt::black : Qt::white);
+        qApp->setPalette(palette);
+    } else if (qApp->property("accentApplied").toBool()) {
+        qApp->setPalette(QApplication::style()->standardPalette()); // back to the system colors
+    }
+    qApp->setProperty("accentApplied", accent.isValid());
+    QSet<QByteArray> off;
+    const QStringList disabled = settings.value("formats/disabled").toStringList();
+    for (const QString &name : disabled)
+        off.insert(name.toLatin1());
+    Playlist::setDisabledFormats(off);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     const int theme = settings.value("view/theme", 0).toInt();
     QGuiApplication::styleHints()->setColorScheme(theme == 1   ? Qt::ColorScheme::Light
@@ -700,8 +746,10 @@ void MainWindow::scan(const QString &directory, const QString &current)
     ++m_sortGeneration; // a fresh scan is already sorted
     m_scanPending = true;
     const ScanOptions options = m_options;
-    m_scanPool.start([this, directory, current, options, generation] {
+    const ImageFilter filter = m_imageFilter;
+    m_scanPool.start([this, directory, current, options, filter, generation] {
         QStringList files = Playlist::scanDirectory(directory, options);
+        files = filterFiles(files, filter, &m_cancelTools);
         QStringList folders;
         if (options.recursive) {
             QDirIterator iterator(directory, QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks,
@@ -726,9 +774,16 @@ void MainWindow::scan(const QString &directory, const QString &current)
             if (!before.isEmpty() && m_playlist.current() != before && !m_playlist.isEmpty())
                 m_playlist.select(qBound(0, index, m_playlist.count() - 1));
 
+            if (!m_selectAfterScan.isEmpty()) {
+                if (m_playlist.select(m_selectAfterScan))
+                    showCurrent();
+                m_selectAfterScan.clear();
+            }
             if (m_playlist.isEmpty())
-                showEmpty(m_playlist.allFiles().isEmpty() ? tr("No supported images in this folder.")
-                                                          : tr("No file matches the filter."));
+                showEmpty(m_playlist.allFiles().isEmpty()
+                              ? (m_imageFilter.isEmpty() ? tr("No supported images in this folder.")
+                                                         : tr("No file matches the search."))
+                              : tr("No file matches the filter."));
             else if (m_playlist.current() != m_shownPath)
                 showCurrent();
             else
@@ -860,6 +915,8 @@ void MainWindow::showCurrent()
         showEmpty(m_playlist.filter().isEmpty() ? QString() : tr("No file matches the filter."));
         return;
     }
+    if (path != m_shownPath && !m_shownPath.isEmpty())
+        m_previousPath = m_shownPath;
     m_shownPath = path;
     m_loadingFull = false;
     watchShownFile();
@@ -869,6 +926,7 @@ void MainWindow::showCurrent()
     m_metadata->clear();
     setWindowTitle(QStringLiteral("%1 - Revelio").arg(QFileInfo(path).fileName()));
     updateStatus();
+    updateTabTitle();
     m_loader.load(path, decodeBound());
 }
 
@@ -884,6 +942,7 @@ void MainWindow::showEmpty(const QString &message)
     updateStatus();
     updateHistogram();
     releaseMemory();
+    updateTabTitle();
 }
 
 void MainWindow::imageLoaded(const LoadResult &result)
@@ -896,6 +955,20 @@ void MainWindow::imageLoaded(const LoadResult &result)
         updateHistogram();
         return;
     }
+    if (!result.error.isEmpty())
+        m_lastDecodeError = QDir::toNativeSeparators(result.path) + QStringLiteral(": ") + result.error;
+    if (!result.error.isEmpty() && m_stepDirection != 0 && m_playlist.count() > 1
+        && m_skipped < m_playlist.count() - 1) {
+        ++m_skipped;
+        if (m_stepDirection > 0)
+            m_playlist.next();
+        else
+            m_playlist.previous();
+        showCurrent();
+        statusBar()->showMessage(tr("Skipped %n unreadable file(s).", nullptr, m_skipped), 4000);
+        return;
+    }
+    m_stepDirection = 0;
     m_view->setImage(result);
     if (m_view->property("slideshow").toBool() && QSettings().value("slideshow/name").toBool())
         m_view->setOverlay(QFileInfo(result.path).fileName());
@@ -928,15 +1001,47 @@ void MainWindow::updateStatus()
     if (m_view->hasImage()) {
         if (m_view->pageCount() > 1)
             parts << tr("page %1/%2").arg(m_view->page() + 1).arg(m_view->pageCount());
+        if (m_view->isAnimated()) {
+            QString frames = m_view->frameCount() > 0
+                                 ? tr("frame %1/%2").arg(m_view->frameIndex() + 1).arg(m_view->frameCount())
+                                 : tr("frame %1").arg(m_view->frameIndex() + 1);
+            if (m_view->animationDuration() > 0)
+                frames += tr(" (%1 s)").arg(m_view->animationDuration() / 1000.0, 0, 'f', 1);
+            parts << frames;
+        }
         parts << QStringLiteral("%1%").arg(qRound(m_view->zoom() * 100));
+        if (m_view->tilt() != 0.0)
+            parts << tr("tilt %1°").arg(m_view->tilt(), 0, 'f', 1);
+        const QRect selection = m_view->selection();
+        if (!selection.isEmpty())
+            parts << tr("selection %1×%2").arg(selection.width()).arg(selection.height());
     }
+    if (!m_imageFilter.isEmpty())
+        parts << tr("filter: %1").arg(m_imageFilter.describe());
+    if (!m_playlist.filter().isEmpty())
+        parts << tr("name: %1").arg(m_playlist.filter());
     m_status->setText(parts.join(QStringLiteral("   ")));
+    refreshFileList();
 }
 
 void MainWindow::updateHistogram()
 {
-    if (m_histogram)
-        m_histogram->setImage(m_histogramDock->isVisible() ? m_view->image() : QImage());
+    if (!m_histogram)
+        return;
+    if (!m_histogramDock->isVisible()) {
+        m_histogram->setImage(QImage());
+        return;
+    }
+    QImage source = m_view->image();
+    // A region chosen with Shift + drag limits the histogram to that part.
+    const QRect region = m_view->selection();
+    if (!region.isEmpty() && !source.isNull() && m_view->imageSize().width() > 0) {
+        const double scale = double(source.width()) / m_view->imageSize().width();
+        source = source.copy(QRect(QPoint(int(region.x() * scale), int(region.y() * scale)),
+                                   QSize(qMax(1, int(region.width() * scale)),
+                                         qMax(1, int(region.height() * scale)))));
+    }
+    m_histogram->setImage(source);
 }
 
 void MainWindow::releaseMemory()
@@ -1095,10 +1200,17 @@ void MainWindow::renameFile()
     runFileOperation(
         [path, name, target] { return FileOps::rename(path, name, target.get()); },
         [this, path, target, resume](const QString &error) {
-            if (!error.isEmpty())
+            if (!error.isEmpty()) {
                 QMessageBox::warning(this, tr("Rename"), error);
-            else
+            } else {
                 m_playlist.rename(path, *target);
+                if (*target != path) {
+                    const QString from = *target;
+                    pushUndo(tr("Rename"), [from, path] {
+                        return FileOps::rename(from, QFileInfo(path).fileName());
+                    });
+                }
+            }
             // Reload so that the information panel and any animation use the new name.
             if (m_shownPath == path) {
                 m_shownPath = *target;
@@ -1125,19 +1237,36 @@ void MainWindow::copyOrMove(bool move)
     settings.setValue("lastTarget", folder);
     if (move)
         m_view->releaseFile();
+    auto created = std::make_shared<QString>();
     runFileOperation(
-        [path, folder, move] {
-            return move ? FileOps::moveTo(path, folder) : FileOps::copyTo(path, folder);
+        [path, folder, move, created] {
+            return move ? FileOps::moveTo(path, folder, created.get())
+                        : FileOps::copyTo(path, folder, created.get());
         },
-        [this, path, move, resume](const QString &error) {
+        [this, path, move, resume, created](const QString &error) {
             if (!error.isEmpty()) {
                 QMessageBox::warning(this, tr("Revelio"), error);
                 if (move && m_shownPath == path)
                     showCurrent(); // restarts an animation that was released
-            } else if (move)
-                forgetFile(path);
-            else
-                statusBar()->showMessage(tr("Copied."), 3000);
+            } else {
+                const QString copy = *created;
+                if (!copy.isEmpty()) {
+                    if (move)
+                        pushUndo(tr("Move"), [copy, path] {
+                            return FileOps::moveTo(copy, QFileInfo(path).absolutePath());
+                        });
+                    else
+                        pushUndo(tr("Copy"), [copy] {
+                            return QFile::moveToTrash(copy)
+                                       ? QString()
+                                       : QObject::tr("The copy could not be moved to the trash.");
+                        });
+                }
+                if (move)
+                    forgetFile(path);
+                else
+                    statusBar()->showMessage(tr("Copied."), 3000);
+            }
             resume();
         });
 }
@@ -1161,18 +1290,30 @@ void MainWindow::removeFile(bool permanently)
     }
     m_view->releaseFile(); // Windows cannot delete a file that is open
     const QString failure = tr("Could not move the file to the trash.");
+    auto inTrash = std::make_shared<QString>();
     runFileOperation(
-        [path, permanently, failure] {
+        [path, permanently, failure, inTrash] {
             if (permanently)
                 return FileOps::permanentlyDelete(path);
-            return QFile::moveToTrash(path) ? QString() : failure;
+            return QFile::moveToTrash(path, inTrash.get()) ? QString() : failure;
         },
-        [this, path, resume](const QString &error) {
+        [this, path, resume, inTrash](const QString &error) {
             if (!error.isEmpty()) {
                 QMessageBox::warning(this, tr("Revelio"), error);
                 if (m_shownPath == path)
                     showCurrent(); // restarts an animation that was released
             } else {
+                // The system says where the file went, so that it can be put back.
+                const QString kept = *inTrash;
+                if (!kept.isEmpty()) {
+                    pushUndo(tr("Move to Trash"), [kept, path] {
+                        if (QFileInfo::exists(path))
+                            return QObject::tr("%1 already exists.").arg(QDir::toNativeSeparators(path));
+                        return QFile::rename(kept, path)
+                                   ? QString()
+                                   : QObject::tr("The file could not be restored; look for it in the trash.");
+                    });
+                }
                 forgetFile(path);
             }
             resume();
@@ -1248,16 +1389,46 @@ void MainWindow::saveCopy()
             || QMessageBox::warning(this, tr("Revelio"),
                    tr("This overwrites the original file. Metadata will be lost. Continue?"),
                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)) {
-        withFullImage([this, target, animated](const QImage &image) {
+        withFullImage([this, target, source, animated](const QImage &image) {
             const QString error = image.isNull() ? tr("The image is too large to export.")
                                                  : FileOps::save(image, target);
-            if (!error.isEmpty())
+            if (!error.isEmpty()) {
                 QMessageBox::warning(this, tr("Save a Copy"), error);
-            else
-                statusBar()->showMessage(
-                    animated ? tr("Saved the current frame only. Metadata is not copied.")
-                             : tr("Saved. Camera information (metadata) is not copied."),
-                    6000);
+                return;
+            }
+            // The copy has no camera information unless the user asks for it.
+            const QString format = QFileInfo(target).suffix().toLower();
+            const bool canHold = format == QLatin1String("jpg") || format == QLatin1String("jpeg")
+                                 || format == QLatin1String("png") || format == QLatin1String("webp")
+                                 || format == QLatin1String("tif") || format == QLatin1String("tiff");
+            if (!animated && canCopyMetadata() && canHold && QFileInfo::exists(source)
+                && !FileOps::isSameFile(source, target)) {
+                const bool location = readExifSummary(source).hasGps;
+                QMessageBox ask(QMessageBox::Question, tr("Save a Copy"),
+                                location ? tr("Copy the camera information (EXIF, IPTC) too?\n\n"
+                                              "This photo records where it was taken. The location "
+                                              "would be copied as well.")
+                                         : tr("Copy the camera information (EXIF, IPTC) too?"),
+                                QMessageBox::NoButton, this);
+                QPushButton *copy = ask.addButton(tr("Copy Metadata"), QMessageBox::AcceptRole);
+                ask.addButton(tr("Leave It Out"), QMessageBox::RejectRole);
+                ask.exec();
+                if (ask.clickedButton() == static_cast<QAbstractButton *>(copy)) {
+                    const QSize size = image.size();
+                    runFileOperation([source, target, size] { return copyMetadata(source, target, size); },
+                                     [this](const QString &problem) {
+                                         if (!problem.isEmpty())
+                                             QMessageBox::warning(this, tr("Save a Copy"), problem);
+                                         else
+                                             statusBar()->showMessage(tr("Saved with metadata."), 6000);
+                                     });
+                    return;
+                }
+            }
+            statusBar()->showMessage(
+                animated ? tr("Saved the current frame only. Metadata is not copied.")
+                         : tr("Saved. Camera information (metadata) is not copied."),
+                6000);
         });
     }
     resume();
@@ -1265,13 +1436,35 @@ void MainWindow::saveCopy()
 
 void MainWindow::print()
 {
-    withFullImage([this](const QImage &image) {
+    // How the picture fills the paper.
+    QSettings settings;
+    const QStringList kinds{tr("Fit to page"), tr("Fill the page (crops the edges)"),
+                            tr("Custom size (percent of actual size)")};
+    bool ok = false;
+    const QString kind = QInputDialog::getItem(this, tr("Print"), tr("Scaling:"), kinds,
+                                               qBound(0, settings.value("print/scale", 0).toInt(), 2),
+                                               false, &ok);
+    if (!ok)
+        return;
+    const int scale = qMax(0, int(kinds.indexOf(kind)));
+    int percent = settings.value("print/percent", 100).toInt();
+    if (scale == 2) {
+        percent = QInputDialog::getInt(this, tr("Print"), tr("Percent of actual size:"), percent, 1,
+                                       1000, 5, &ok);
+        if (!ok)
+            return;
+    }
+    settings.setValue("print/scale", scale);
+    settings.setValue("print/percent", percent);
+    withFullImage([this, scale, percent](const QImage &image) {
         QPrinter printer(QPrinter::HighResolution);
         printer.setPageOrientation(image.width() > image.height() ? QPageLayout::Landscape
                                                                   : QPageLayout::Portrait);
         QPrintPreviewDialog preview(&printer, this);
         connect(&preview, &QPrintPreviewDialog::paintRequested, this,
-                [&image](QPrinter *target) { FileOps::print(image, target); });
+                [&image, scale, percent](QPrinter *target) {
+                    FileOps::print(image, target, FileOps::PrintScale(scale), percent);
+                });
         preview.exec();
     });
 }
@@ -1286,6 +1479,7 @@ void MainWindow::startSlideshow(int intervalSeconds)
     const int seconds = intervalSeconds > 0 ? intervalSeconds
                                             : settings.value("slideshow/interval", 5).toInt();
     m_view->setProperty("slideshow", true);
+    m_view->setTransitions(settings.value("slideshow/fade", false).toBool() && !m_powerSaving);
     if (settings.value("slideshow/fullScreen", true).toBool() && !isFullScreen()) {
         m_slideshowEnteredFullScreen = true;
         toggleFullScreen();
@@ -1301,6 +1495,7 @@ void MainWindow::stopSlideshow()
         return;
     m_slideshow.stop();
     m_view->setProperty("slideshow", false);
+    m_view->setTransitions(false);
     m_view->setOverlay(QString());
     m_view->unsetCursor();
     if (m_slideshowEnteredFullScreen && isFullScreen())
@@ -1329,9 +1524,10 @@ void MainWindow::findDuplicates(bool similar)
     if (files.isEmpty())
         return;
     statusBar()->showMessage(tr("Comparing %n file(s)…", nullptr, files.size()));
-    m_toolPool.start([this, files, similar] {
+    const int tolerance = qBound(0, QSettings().value("tools/similarity", 6).toInt(), 20);
+    m_toolPool.start([this, files, similar, tolerance] {
         const Duplicates::Groups groups =
-            similar ? Duplicates::similar(files, 6, &m_cancelTools)
+            similar ? Duplicates::similar(files, tolerance, &m_cancelTools)
                     : Duplicates::exact(files, &m_cancelTools);
         QMetaObject::invokeMethod(this, [this, groups] {
             statusBar()->clearMessage();
@@ -1389,6 +1585,7 @@ void MainWindow::changeEvent(QEvent *event)
     // Also covers full screen entered through the window manager.
     if (event->type() == QEvent::WindowStateChange) {
         const bool chrome = !isFullScreen();
+        updateTabBar();
         menuBar()->setVisible(chrome);
         statusBar()->setVisible(chrome);
         const auto toolbars = findChildren<QToolBar *>();
@@ -1453,12 +1650,20 @@ void MainWindow::dropEvent(QDropEvent *event)
 {
     QStringList paths;
     const auto urls = event->mimeData()->urls();
+    QUrl remote;
     for (const QUrl &url : urls) {
         if (url.isLocalFile())
             paths << url.toLocalFile();
+        else if (remote.isEmpty() && (url.scheme() == QLatin1String("http") || url.scheme() == QLatin1String("https")))
+            remote = url;
+    }
+    event->acceptProposedAction();
+    if (paths.isEmpty() && !remote.isEmpty()) {
+        // After the drop is finished, so that the question does not block the drag.
+        QTimer::singleShot(0, this, [this, remote] { openUrl(remote); });
+        return;
     }
     open(paths);
-    event->acceptProposedAction();
 }
 
 void MainWindow::contextMenuEvent(QContextMenuEvent *event)
@@ -1473,11 +1678,19 @@ void MainWindow::contextMenuEvent(QContextMenuEvent *event)
 void MainWindow::closeEvent(QCloseEvent *event)
 {
     stopSlideshow();
+    scheduleSessionSave(true); // what was open stays as it was before the closing began
+    if (m_download)
+        m_download->abort();
     if (isFullScreen())
         toggleFullScreen();
     QSettings settings;
     settings.setValue("window/geometry", saveGeometry());
     settings.setValue("window/state", saveState());
     settings.setValue("session/last", m_shownPath);
+    settings.setValue("view/fit", int(m_view->preferredFit()));
+    const bool rememberZoom = settings.value("view/rememberZoom", false).toBool();
+    settings.setValue("view/zoom", rememberZoom && m_view->hasImage() && m_view->fitMode() == ImageView::Fit::None
+                                       ? m_view->zoom() * 100.0
+                                       : 0.0);
     QMainWindow::closeEvent(event);
 }
