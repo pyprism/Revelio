@@ -3,6 +3,8 @@
 
 #include "playlist.h"
 
+#include "metadata.h"
+
 #include <QCollator>
 #include <QDateTime>
 #include <QDirIterator>
@@ -12,7 +14,35 @@
 #include <QRandomGenerator>
 #include <QSet>
 
+#include <QMutex>
+
 #include <algorithm>
+
+
+namespace {
+QMutex &disabledLock()
+{
+    static QMutex lock;
+    return lock;
+}
+QSet<QByteArray> &disabledSet()
+{
+    static QSet<QByteArray> set;
+    return set;
+}
+}
+
+void Playlist::setDisabledFormats(const QSet<QByteArray> &suffixes)
+{
+    const QMutexLocker locker(&disabledLock());
+    disabledSet() = suffixes;
+}
+
+QSet<QByteArray> Playlist::disabledFormats()
+{
+    const QMutexLocker locker(&disabledLock());
+    return disabledSet();
+}
 
 bool Playlist::isSupported(const QString &path)
 {
@@ -20,7 +50,11 @@ bool Playlist::isSupported(const QString &path)
         const auto list = QImageReader::supportedImageFormats();
         return QSet<QByteArray>(list.begin(), list.end());
     }();
-    return formats.contains(QFileInfo(path).suffix().toLower().toLatin1());
+    const QByteArray suffix = QFileInfo(path).suffix().toLower().toLatin1();
+    if (!formats.contains(suffix))
+        return false;
+    const QMutexLocker locker(&disabledLock());
+    return !disabledSet().contains(suffix);
 }
 
 QStringList Playlist::scanDirectory(const QString &directory, SortKey key, bool descending)
@@ -86,6 +120,12 @@ void Playlist::sort(QStringList &files, SortKey key, bool descending)
         case SortKey::Type:
             entry.group = info.suffix().toLower();
             break;
+        case SortKey::Captured: {
+            // The EXIF date, or the modified date for files without one.
+            const QDateTime taken = readExifSummary(path).captured;
+            entry.value = (taken.isValid() ? taken : info.lastModified()).toMSecsSinceEpoch();
+            break;
+        }
         }
         entries.append(entry);
     }
