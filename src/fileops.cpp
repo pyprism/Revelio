@@ -10,7 +10,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImageWriter>
+#include <QPageLayout>
+#include <QPageSize>
 #include <QPainter>
+#include <QPdfWriter>
 #include <QPrinter>
 #include <QProcess>
 #include <QSaveFile>
@@ -25,6 +28,32 @@ namespace {
 QString tr(const char *text)
 {
     return QCoreApplication::translate("FileOps", text);
+}
+
+// Looks at what is wrong after an operation failed, so that the message says
+// "no permission" or "folder missing" rather than only "failed".
+QString whyFailed(const QString &what, const QString &path, const QString &targetFolder = {},
+                  bool changesSourceFolder = false, const QString &detail = {})
+{
+    const QFileInfo file(path);
+    const QString name = QDir::toNativeSeparators(path);
+    if (!file.exists())
+        return tr("%1: the file no longer exists.\n%2").arg(what, name);
+    if (!file.isReadable())
+        return tr("%1: you do not have permission to read this file.\n%2").arg(what, name);
+    if (changesSourceFolder && !QFileInfo(file.absolutePath()).isWritable())
+        return tr("%1: you do not have permission to change the folder this file is in.\n%2")
+            .arg(what, QDir::toNativeSeparators(file.absolutePath()));
+    if (!targetFolder.isEmpty()) {
+        const QFileInfo folder(targetFolder);
+        const QString shown = QDir::toNativeSeparators(targetFolder);
+        if (!folder.exists())
+            return tr("%1: the folder does not exist.\n%2").arg(what, shown);
+        if (!folder.isWritable())
+            return tr("%1: you do not have permission to write to that folder.\n%2").arg(what, shown);
+    }
+    return detail.isEmpty() ? tr("%1 failed.\n%2").arg(what, name)
+                            : tr("%1 failed: %2\n%3").arg(what, detail, name);
 }
 }
 
@@ -41,7 +70,7 @@ QString FileOps::rename(const QString &path, const QString &newName, QString *ne
     if (!caseOnly && QFileInfo::exists(target))
         return tr("A file with that name already exists.");
     if (!QFile::rename(path, target))
-        return tr("The file could not be renamed.");
+        return whyFailed(tr("Rename"), path, QFileInfo(path).absolutePath(), true);
     if (newPath)
         *newPath = target;
     return {};
@@ -62,7 +91,7 @@ QString FileOps::copyTo(const QString &path, const QString &directory, QString *
 {
     const QString target = freeName(directory, QFileInfo(path).fileName());
     if (!QFile::copy(path, target))
-        return tr("The file could not be copied.");
+        return whyFailed(tr("Copy"), path, directory);
     QFile copy(target);
     if (copy.open(QIODevice::ReadWrite)) {
         copy.setFileTime(QFileInfo(path).lastModified(), QFileDevice::FileModificationTime);
@@ -80,7 +109,7 @@ QString FileOps::moveTo(const QString &path, const QString &directory, QString *
     const QString target = freeName(directory, QFileInfo(path).fileName());
     // QFile::rename falls back to copy and delete across volumes.
     if (!QFile::rename(path, target))
-        return tr("The file could not be moved.");
+        return whyFailed(tr("Move"), path, directory, true);
     if (newPath)
         *newPath = target;
     return {};
@@ -93,7 +122,15 @@ QString FileOps::save(const QImage &image, const QString &destination)
         return tr("Cannot write that file format.");
     QSaveFile file(destination);
     if (!file.open(QIODevice::WriteOnly))
-        return file.errorString();
+    {
+        const QFileInfo folder(QFileInfo(destination).absolutePath());
+        const QString shown = QDir::toNativeSeparators(folder.absoluteFilePath());
+        if (!folder.exists())
+            return tr("Save: the folder does not exist.\n%1").arg(shown);
+        if (!folder.isWritable())
+            return tr("Save: you do not have permission to write to that folder.\n%1").arg(shown);
+        return tr("Save failed: %1\n%2").arg(file.errorString(), QDir::toNativeSeparators(destination));
+    }
     QImageWriter writer(&file, format);
     writer.setQuality(95);
     if (!writer.write(image)) {
@@ -105,7 +142,7 @@ QString FileOps::save(const QImage &image, const QString &destination)
 
 QString FileOps::permanentlyDelete(const QString &path)
 {
-    return QFile::remove(path) ? QString() : tr("The file could not be deleted.");
+    return QFile::remove(path) ? QString() : whyFailed(tr("Delete"), path, {}, true);
 }
 
 void FileOps::showInFileManager(const QString &path)
@@ -131,21 +168,52 @@ void FileOps::showInFileManager(const QString &path)
 #endif
 }
 
-void FileOps::print(const QImage &image, QPrinter *printer)
+namespace {
+void drawScaled(QPainter &painter, const QImage &image, FileOps::PrintScale scale, int percent,
+                int dpi)
 {
-    QPainter painter(printer);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
     const QRect page = painter.viewport();
-    const QSize size = image.size().scaled(page.size(), Qt::KeepAspectRatio);
+    QSize size;
+    switch (scale) {
+    case FileOps::PrintScale::Fit:
+        size = image.size().scaled(page.size(), Qt::KeepAspectRatio);
+        break;
+    case FileOps::PrintScale::Fill:
+        size = image.size().scaled(page.size(), Qt::KeepAspectRatioByExpanding);
+        break;
+    case FileOps::PrintScale::Custom: {
+        const double factor = dpi / 96.0 * qBound(1, percent, 1000) / 100.0;
+        size = QSize(qMax(1, int(image.width() * factor)), qMax(1, int(image.height() * factor)));
+        break;
+    }
+    }
+    // Centered; what does not fit on the page is cut off.
+    painter.setClipRect(page);
     painter.drawImage(QRect(QPoint((page.width() - size.width()) / 2,
                                    (page.height() - size.height()) / 2), size), image);
 }
+}
 
-bool FileOps::printToPdf(const QImage &image, const QString &destination)
+void FileOps::print(const QImage &image, QPrinter *printer, PrintScale scale, int percent)
 {
-    QPrinter printer(QPrinter::HighResolution);
-    printer.setOutputFormat(QPrinter::PdfFormat);
-    printer.setOutputFileName(destination);
-    print(image, &printer);
+    QPainter painter(printer);
+    drawScaled(painter, image, scale, percent, printer->resolution());
+}
+
+// Writes the PDF itself, without a printer: no printer driver or spooler is asked.
+bool FileOps::printToPdf(const QImage &image, const QString &destination, PrintScale scale,
+                         int percent)
+{
+    QPdfWriter writer(destination);
+    writer.setResolution(300);
+    writer.setPageSize(QPageSize(QPageSize::A4));
+    writer.setPageOrientation(image.width() > image.height() ? QPageLayout::Landscape
+                                                              : QPageLayout::Portrait);
+    {
+        QPainter painter(&writer);
+        drawScaled(painter, image, scale, percent, writer.resolution());
+    }
     return QFileInfo(destination).size() > 0;
 }
 
