@@ -1,0 +1,63 @@
+name: Tests
+
+on:
+  push:
+    branches: [dev, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    # A pull request from this repository was already tested by its push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 24.04 ships Qt 6.4, the oldest supported version.
+          - { name: linux-qt-6.4, runner: ubuntu-24.04 }
+          - { name: linux-arm64-qt-6.4, runner: ubuntu-24.04-arm }
+          - { name: macos-arm64, runner: macos-15 }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-svg-dev qt6-image-formats-plugins \
+            libexiv2-dev libgl1-mesa-dev libxkbcommon-x11-0 libfontconfig1
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: brew install ninja qt exiv2
+
+      - name: Configure
+        run: |
+          args=(-S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug)
+          if [[ "$RUNNER_OS" == macOS ]]; then args+=(-DCMAKE_PREFIX_PATH="$(brew --prefix qt)"); fi
+          cmake "${args[@]}"
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build --output-on-failure --timeout 300
