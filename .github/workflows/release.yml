@@ -3,10 +3,7 @@ name: Release
 on:
   release:
     types: [published]
-  # Other triggers build and test all packages without publishing them.
-  push:
-    branches: [dev, master]
-  pull_request:
+  # A manual run builds and tests all packages without publishing them.
   workflow_dispatch:
 
 permissions:
@@ -27,8 +24,6 @@ defaults:
 
 jobs:
   qt-bundled:
-    # A pull request from this repository was already built by its push.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -144,8 +139,6 @@ jobs:
 
   # deb and rpm link against the distribution's own Qt packages.
   distro-packages:
-    # A pull request from this repository was already built by its push.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     name: ${{ matrix.format }}-${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.image }}
