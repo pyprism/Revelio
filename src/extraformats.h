@@ -22,6 +22,10 @@ QStringList suffixes();
 // True if `path` has such a suffix and Qt has no reader for it.
 bool isExtra(const QString &path);
 bool isExtraSuffix(const QString &suffix);
+// For data without a file name (standard input, downloads): the suffix of one of these
+// formats, recognized from the first bytes of the file (64 are enough), or empty if it
+// is none that this build may read. Camera RAW is not recognized: much of it looks like TIFF.
+QByteArray suffixFromContent(const QByteArray &head);
 
 // Decodes the picture. With a non-empty `bound` the result may be reduced to fit it
 // (not larger than the file's own size). `fullSize` receives the size of the file's
