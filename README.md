@@ -9,7 +9,7 @@ Lightweight, memory-efficient, cross-platform image viewer written in Qt/C++.
 **Browsing**
 - Open files, folders, drag and drop, recent items, standard input (`revelio -`), command line
 - Tabs, each with its own folder, filter and position; windows and tabs can be restored on start
-- Open an image from an http or https address (asks first; nothing else ever uses the network)
+- Open an image from an http or https address (asks first; Revelio makes no other network connections)
 - Natural order; sort by name, modified or created date, EXIF date taken, size, dimensions or type
 - Filter and search by name, extension, date, size, dimensions, shape and camera; saved searches
 - File list panel, favorites (images and folders), subfolders, automatic pickup of folder changes
@@ -23,6 +23,8 @@ Lightweight, memory-efficient, cross-platform image viewer written in Qt/C++.
 - Slideshow with optional fade; side-by-side comparison; blend and pixel-difference overlay; contact sheets
 - EXIF and IPTC information (XMP only with an Exiv2 built with it), color profile name, histogram (also of a region), pixel color inspector
   (RGB, hex, HSL and nearest color name)
+- Show where a photo was taken: opens openstreetmap.org in your web browser with the photo's position,
+  after asking
 
 **Files**
 - Rename, copy, move, trash, copy to clipboard, print (fit, fill or custom size), save a copy
@@ -41,22 +43,26 @@ Lightweight, memory-efficient, cross-platform image viewer written in Qt/C++.
 
 ## Image formats
 
-Whatever Qt's image plugins read (JPEG, PNG, GIF, BMP, ICO, TGA, WebP and TIFF with the Qt Image Formats
-add-on, SVG, and HEIC on macOS). Beyond that, tried only for files Qt cannot read:
+Whatever Qt's image plugins read: JPEG, PNG, GIF, BMP, ICO and SVG, plus WebP, TIFF and TGA with the
+Qt Image Formats add-on. Beyond that, tried only for files Qt cannot read:
 
 | Format | macOS | Windows | Linux |
 |---|---|---|---|
-| AVIF, JPEG XL, HEIC | system codecs | system codecs, if the Microsoft Store extensions are installed | libavif, libjxl (when installed at build time) |
+| AVIF, JPEG XL | system codecs | system codecs, if the Microsoft Store extensions are installed | libavif, libjxl (when installed at build time) |
+| HEIC | system codecs | system codecs, if the Microsoft Store extensions are installed | not built in |
 | OpenEXR | system | not yet | OpenEXR (when installed at build time) |
 | Camera RAW (CR2, NEF, ARW, DNG, ORF, RAF, RW2 and more) | full decode by the system | system codec if installed; else the preview | the JPEG preview inside the file |
-| Photoshop (flattened), DDS, Radiance HDR | system | built in | built in |
+| Photoshop (flattened), Radiance HDR | system | built in | built in |
+| DDS | system | system codec; else built in | built in |
+| JPEG 2000 | system | system codec if installed | not built in |
+| JPEG XR | not yet | system codec | not built in |
 
 RAW files are shown through the full-size JPEG preview that nearly every camera stores in them unless the
 system decodes RAW itself; Revelio does not develop RAW data. HDR pictures (EXR, Radiance) are tone mapped.
 Files in these formats browse, sort, filter, convert and compare like any other. **Tools > Image Formats**
 shows what a particular build can read.
 
-Images are decoded at screen size and in full only when zoomed in.
+Images are kept in memory at screen size and loaded in full only when zoomed in.
 
 ## Install
 
@@ -68,14 +74,19 @@ Release packages are attached to each GitHub release:
 
 Packages bundle Qt 6.10 or newer, except `.deb` and `.rpm`, which use the Qt of the distribution.
 The theme setting is therefore missing where that Qt is older than 6.8 (for example Ubuntu 24.04).
+The Windows, macOS and AppImage packages do not read XMP metadata.
 
 ## Build and run
 
 Requires CMake 3.22+, a C++17 compiler and Qt 6.4+ with the Widgets, SVG, Network and
-PrintSupport modules (and DBus on Linux). WebP and TIFF need Qt Image Formats.
+PrintSupport modules (and DBus on Linux). WebP, TIFF and TGA need Qt Image Formats. The tests also
+need the Qt Test module; `-DBUILD_TESTING=OFF` leaves them out.
+On Linux, libavif, libjxl (found through pkg-config) and OpenEXR are used if installed;
+`-DREVELIO_WITH_AVIF=OFF`, `-DREVELIO_WITH_JXL=OFF` and `-DREVELIO_WITH_EXR=OFF` turn them off.
 If Exiv2 is not installed, its source is downloaded and built on first configure, so that step
 needs network access (`-DREVELIO_WITH_EXIV2=OFF` skips Exiv2; `-DREVELIO_SYSTEM_EXIV2=OFF`
-always builds the downloaded copy). The finished program makes no network connections unless you ask it to open a web address.
+always builds the downloaded copy). The finished program makes no network connections unless you ask it to open a web address
+(showing a photo's location hands that address to your web browser).
 `ccache` and Ninja are used if installed.
 
 ```bash
@@ -96,9 +107,12 @@ revelio -                   read one image from standard input
 revelio https://host/a.png  download and open one image, after asking
 ```
 
+Standard input and web addresses accept what Qt reads and the formats in the table above, except
+camera RAW.
+
 Options: `--fullscreen`, `--slideshow`, `--slideshow-interval <seconds>`, `--fit`, `--zoom <percent>`,
 `--sort name|modified|size|created|dimensions|type|captured`, `--recursive`, `--folder <path>`,
-`--no-preload`, `--new-window`, `--portable`. `--sort` and `--recursive` apply to that run only.
+`--no-preload`, `--new-window`, `--portable`. `--fit`, `--sort` and `--recursive` apply to that run only.
 
 ## Color management
 
