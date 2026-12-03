@@ -3,6 +3,7 @@
 
 #include "animator.h"
 #include "dialogs.h"
+#include "extraformats.h"
 #include "fileops.h"
 #include "imageview.h"
 #include "mainwindow.h"
@@ -633,6 +634,50 @@ private slots:
         QTRY_VERIFY(view(window)->isAnimated());
         const QColor first = view(window)->image().pixelColor(0, 0);
         QTRY_VERIFY(view(window)->image().pixelColor(0, 0) != first);
+    }
+
+    void i44_fitOptionOverridesTheSavedViewForOneRun()
+    {
+        QSettings().setValue("view/fit", int(ImageView::Fit::Width));
+        QSettings().setValue("view/zoom", 250.0);
+        QTemporaryDir dir;
+        QVERIFY(solid(40, 30, Qt::red).save(dir.filePath("a.png")));
+        {
+            MainWindow window;
+            window.fitForThisRun();
+            window.show();
+            window.open({dir.filePath("a.png")});
+            QTRY_VERIFY(view(window)->hasImage());
+            QCOMPARE(view(window)->fitMode(), ImageView::Fit::Window);
+            window.close();
+        }
+        QCOMPARE(QSettings().value("view/fit").toInt(), int(ImageView::Fit::Width));
+        QCOMPARE(QSettings().value("view/zoom").toDouble(), 250.0);
+        // A fit mode chosen by hand is remembered as usual.
+        MainWindow window;
+        window.fitForThisRun();
+        window.show();
+        trigger(window, "fitHeight");
+        window.close();
+        QCOMPARE(QSettings().value("view/fit").toInt(), int(ImageView::Fit::Height));
+    }
+
+    void i45_extraFormatsAreRecognizedWithoutAFileName()
+    {
+        QCOMPARE(ExtraFormats::suffixFromContent("#?RADIANCE\n"), QByteArray("hdr"));
+        QCOMPARE(ExtraFormats::suffixFromContent("#?RGBE\n"), QByteArray("hdr"));
+        // Qt may read these itself on some systems; then it has already named them.
+        QCOMPARE(ExtraFormats::suffixFromContent("8BPS...."), QByteArray("psd"));
+        QCOMPARE(ExtraFormats::suffixFromContent("DDS ...."), QByteArray("dds"));
+        const QByteArray avif("\0\0\0\x18" "ftypmif1\0\0\0\0mif1avif", 24);
+        QCOMPARE(ExtraFormats::suffixFromContent(avif),
+                 ExtraFormats::isExtraSuffix("avif") ? QByteArray("avif") : QByteArray());
+        for (const QByteArray &other : {QByteArray(), QByteArray("8"), QByteArray("DD"), QByteArray("#?R"),
+                                        QByteArray("plain text, not a picture"),
+                                        QByteArray("\0\0\0\x18" "ftyp", 8),
+                                        QByteArray("\xff\xff\xff\xff" "ftypisom", 12),
+                                        QByteArray("II*\0\x08\0\0\0", 8)})
+            QVERIFY2(ExtraFormats::suffixFromContent(other).isEmpty(), other.toHex().constData());
     }
 };
 
