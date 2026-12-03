@@ -73,6 +73,9 @@ private:
             reply(socket, "200 OK", "image/png", png);
         else if (path == "/redirect")
             reply(socket, "302 Found", "text/plain", {}, "Location: /pic.png\r\n");
+        else if (path == "/picture") // no suffix, and a format Qt cannot read
+            reply(socket, "200 OK", "application/octet-stream",
+                  "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 3\n" + QByteArray(24, char(128)));
         else if (path == "/text")
             reply(socket, "200 OK", "text/plain", "this is not a picture");
         else if (path == "/big") // promises 200 MB and then says nothing
@@ -448,6 +451,19 @@ private slots:
         QVERIFY(!request.contains("Cookie", Qt::CaseInsensitive));
         QVERIFY(!request.contains("Authorization", Qt::CaseInsensitive));
         QVERIFY(!request.contains("Referer", Qt::CaseInsensitive));
+    }
+
+    void anExtraFormatCanBeDownloaded()
+    {
+        TestServer web;
+        MainWindow window;
+        window.show();
+        answerBox(QMessageBox::Ok);
+        window.openUrl(QUrl(web.base() + "/picture"), false);
+        QTRY_VERIFY2_WITH_TIMEOUT(title(window) == QStringLiteral("picture.hdr"),
+                                  qPrintable("title " + title(window) + ", message: " + m_lastBox), 10000);
+        QTRY_VERIFY(view(window)->hasImage());
+        QCOMPARE(view(window)->imageSize(), QSize(3, 2));
     }
 
     void redirectsAreFollowed()
