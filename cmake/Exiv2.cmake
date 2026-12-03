@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# EXIF, IPTC and XMP support. A system Exiv2 is preferred; otherwise a pinned
-# release is built from source and linked statically.
+# EXIF and IPTC support, and XMP if the Exiv2 in use has it. A system Exiv2 is
+# preferred; otherwise a pinned release is built from source (without XMP) and
+# linked statically.
 option(REVELIO_WITH_EXIV2 "Read image metadata with Exiv2" ON)
 option(REVELIO_SYSTEM_EXIV2 "Use an installed Exiv2 if there is one" ON)
 if(NOT REVELIO_WITH_EXIV2)
