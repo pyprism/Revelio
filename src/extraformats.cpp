@@ -678,6 +678,43 @@ bool ExtraFormats::isExtra(const QString &path)
     return !qt.contains(suffix.toLatin1());
 }
 
+QByteArray ExtraFormats::suffixFromContent(const QByteArray &head)
+{
+    auto starts = [&head](const char *magic, int length) {
+        return head.startsWith(QByteArray::fromRawData(magic, length));
+    };
+    QByteArray suffix;
+    if (starts("DDS ", 4)) {
+        suffix = "dds";
+    } else if (starts("8BPS", 4)) {
+        suffix = "psd";
+    } else if (starts("#?RADIANCE", 10) || starts("#?RGBE", 6)) {
+        suffix = "hdr";
+    } else if (starts("\x76\x2f\x31\x01", 4)) {
+        suffix = "exr";
+    } else if (starts("\xff\x0a", 2) || starts("\0\0\0\x0cJXL \r\n\x87\n", 12)) {
+        suffix = "jxl";
+    } else if (starts("\0\0\0\x0cjP  \r\n\x87\n", 12)) {
+        suffix = "jp2";
+    } else if (starts("\xff\x4f\xff\x51", 4)) {
+        suffix = "j2k";
+    } else if (starts("II\xbc\x01", 4)) {
+        suffix = "jxr";
+    } else if (head.size() >= 12 && head.mid(4, 4) == "ftyp") {
+        // An ISO media file: the major brand, then (after a version) the compatible ones.
+        const quint32 box = be32(reinterpret_cast<const uchar *>(head.constData()));
+        QList<QByteArray> brands{head.mid(8, 4)};
+        for (qint64 at = 16; at + 4 <= qMin<qint64>(box, head.size()); at += 4)
+            brands << head.mid(int(at), 4);
+        if (brands.contains("avif") || brands.contains("avis"))
+            suffix = "avif";
+        else if (brands.contains("heic") || brands.contains("heix") || brands.contains("heim")
+                 || brands.contains("heis") || brands.contains("mif1"))
+            suffix = "heic";
+    }
+    return isExtraSuffix(QString::fromLatin1(suffix)) ? suffix : QByteArray();
+}
+
 QImage ExtraFormats::read(const QString &path, const QSize &bound, QSize *fullSize, QString *error)
 {
     QString last;
