@@ -1,0 +1,717 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Ashutosh Das
+
+#include "animator.h"
+#include "dialogs.h"
+#include "extraformats.h"
+#include "fileops.h"
+#include "imageview.h"
+#include "mainwindow.h"
+#include "metadata.h"
+#include "tools.h"
+
+#include <QAction>
+#include <QClipboard>
+#include <QFileDialog>
+#include <QFileOpenEvent>
+#include <QImageReader>
+#include <QSignalSpy>
+#include <QThread>
+#include <QWheelEvent>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QStatusBar>
+#include <QStorageInfo>
+#include <QStyleHints>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+#include <QTreeWidget>
+
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
+
+// One test per fixed defect, so that none of them comes back.
+class RegressionTest : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_settings;
+
+    static QImage solid(int width, int height, const QColor &color)
+    {
+        QImage image(width, height, QImage::Format_RGB32);
+        image.fill(color);
+        return image;
+    }
+    // Noise-like content, so that it counts as detailed.
+    static QImage pattern(int size, int seed)
+    {
+        QImage image(size, size, QImage::Format_RGB32);
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x) {
+                const int cell = (x * 9 / size) * 31 + (y * 8 / size) * 17 + seed;
+                const int v = (cell * 97) % 256;
+                image.setPixel(x, y, qRgb(v, v, v));
+            }
+        return image;
+    }
+    static QString status(MainWindow &window)
+    {
+        return window.statusBar()->findChild<QLabel *>("status")->text();
+    }
+    static ImageView *view(MainWindow &window) { return window.findChild<ImageView *>(); }
+    static void trigger(MainWindow &window, const char *id)
+    {
+        window.findChild<QAction *>(id)->trigger();
+    }
+    template <typename Dialog, typename Handler>
+    void answer(int delay, Handler handle)
+    {
+        auto *timer = new QTimer(this);
+        connect(timer, &QTimer::timeout, this, [timer, handle] {
+            const auto widgets = QApplication::topLevelWidgets();
+            for (QWidget *widget : widgets) {
+                auto *dialog = qobject_cast<Dialog *>(widget);
+                if (dialog && dialog->isVisible()) {
+                    timer->stop();
+                    timer->deleteLater();
+                    handle(dialog);
+                    return;
+                }
+            }
+        });
+        QTimer::singleShot(delay, timer, [timer] { timer->start(20); });
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.path());
+        QCoreApplication::setOrganizationName(QStringLiteral("RevelioTests"));
+        QCoreApplication::setApplicationName(QStringLiteral("RevelioTests"));
+        initializeMetadata();
+        // Native file dialogs cannot be answered from a test.
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    }
+
+    void init()
+    {
+        QSettings().clear();
+        QSettings().setValue("slideshow/fullScreen", false);
+    }
+
+    // A dialog handler that never fired must not answer a later test's dialog.
+    void cleanup()
+    {
+        const auto timers = findChildren<QTimer *>(Qt::FindDirectChildrenOnly);
+        qDeleteAll(timers);
+    }
+
+    void i01_renameDuringSlideshowKeepsTheChosenFile()
+    {
+        QTemporaryDir dir;
+        QVERIFY(solid(4, 4, Qt::red).save(dir.filePath("a.png")));
+        QVERIFY(solid(4, 4, Qt::blue).save(dir.filePath("b.png")));
+        MainWindow window;
+        window.show();
+        window.open({dir.path()});
+        QTRY_VERIFY(view(window)->hasImage());
+        window.startSlideshow(1);
+        answer<QInputDialog>(1500, [](QInputDialog *dialog) {
+            dialog->setTextValue("renamed.png");
+            dialog->accept();
+        });
+        trigger(window, "rename");
+        QTRY_VERIFY(QFile::exists(dir.filePath("renamed.png")));
+        QCOMPARE(QImage(dir.filePath("renamed.png")).pixelColor(0, 0), QColor(Qt::red));
+        QVERIFY(QFile::exists(dir.filePath("b.png")));
+    }
+
+    void i02_deleteDuringSlideshowKeepsTheListRight()
+    {
+        QTemporaryDir dir;
+        for (const char *name : {"a.png", "b.png", "c.png"})
+            QVERIFY(solid(4, 4, Qt::red).save(dir.filePath(name)));
+        MainWindow window;
+        window.show();
+        window.open({dir.path()});
+        QTRY_VERIFY(view(window)->hasImage());
+        window.startSlideshow(1);
+        answer<QMessageBox>(1500, [](QMessageBox *box) { box->button(QMessageBox::Yes)->click(); });
+        trigger(window, "delete");
+        QTRY_VERIFY(!QFile::exists(dir.filePath("a.png")));
+        window.stopSlideshow();
+        QTRY_COMPARE(window.windowTitle(), QStringLiteral("b.png - Revelio"));
+        QVERIFY(status(window).startsWith("1 of 2"));
+    }
+
+    void i40_folderChangeDuringADialogDoesNotMoveTheTarget()
+    {
+        QTemporaryDir dir;
+        QVERIFY(solid(4, 4, Qt::red).save(dir.filePath("b.png")));
+        MainWindow window;
+        window.show();
+        window.open({dir.filePath("b.png")});
+        QTRY_VERIFY(view(window)->hasImage());
+        QTimer::singleShot(100, this, [&dir] {
+            solid(4, 4, Qt::blue).save(dir.filePath("a.png")); // sorts before b
+        });
+        answer<QInputDialog>(900, [](QInputDialog *dialog) {
+            dialog->setTextValue("c.png");
+            dialog->accept();
+        });
+        trigger(window, "rename");
+        QTRY_VERIFY(QFile::exists(dir.filePath("c.png")));
+        QCOMPARE(QImage(dir.filePath("c.png")).pixelColor(0, 0), QColor(Qt::red));
+        QVERIFY(QFile::exists(dir.filePath("a.png")));
+    }
+
+    void i41_themeSettingIsApplied()
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+        QSettings().setValue("view/theme", 2);
+        MainWindow window;
+        const Qt::ColorScheme scheme = QGuiApplication::styleHints()->colorScheme();
+        if (scheme == Qt::ColorScheme::Unknown)
+            QSKIP("This platform plugin cannot change the color scheme");
+        QCOMPARE(scheme, Qt::ColorScheme::Dark);
+#else
+        QSKIP("Themes need Qt 6.8");
+#endif
+    }
+
+    void i43_hoveredColorShowsReadableName()
+    {
+        MainWindow window;
+        window.show();
+        auto *label = window.statusBar()->findChild<QLabel *>("pixel");
+        QVERIFY(label);
+        emit view(window)->pixelHovered(QPoint(1, 2), QColor(255, 0, 0));
+        QVERIFY(label->text().contains("#ff0000"));
+        QVERIFY(label->text().contains("H 0° S 100% L 50%"));
+        QVERIFY(label->text().contains("≈ red"));
+        emit view(window)->pixelHovered(QPoint(1, 2), QColor(250, 140, 5));
+        QVERIFY(label->text().contains("≈ darkorange"));
+        emit view(window)->pixelHovered(QPoint(1, 2), QColor(0, 0, 0, 0));
+        QVERIFY(label->text().contains("transparent"));
+    }
+
+    void i02_moveAndCopyDuringSlideshowUseTheChosenFile()
+    {
+        for (const char *action : {"moveTo", "copyTo"}) {
+            QTemporaryDir dir, target;
+            QVERIFY(solid(4, 4, Qt::red).save(dir.filePath("a.png")));
+            QVERIFY(solid(4, 4, Qt::blue).save(dir.filePath("b.png")));
+            MainWindow window;
+            window.show();
+            window.open({dir.path()});
+            QTRY_VERIFY(view(window)->hasImage());
+            window.startSlideshow(1);
+            const QString folder = target.path();
+            answer<QMessageBox>(2500, [](QMessageBox *box) {
+                qWarning("Unexpected message: %s", qPrintable(box->text()));
+                box->accept();
+            });
+            answer<QFileDialog>(1500, [folder](QFileDialog *dialog) {
+                dialog->setDirectory(folder);
+                // The name box still holds what was typed for the old folder.
+                dialog->findChild<QLineEdit *>()->clear();
+                static_cast<QDialog *>(dialog)->done(QDialog::Accepted);
+            });
+            trigger(window, action);
+            QTRY_VERIFY(QFile::exists(target.filePath("a.png")));
+            QVERIFY(!QFile::exists(target.filePath("b.png")));
+            QCOMPARE(QFile::exists(dir.filePath("a.png")), QByteArray(action) == "copyTo");
+        }
+    }
+
+    void i03_linksAreNotDuplicates()
+    {
+        QTemporaryDir dir;
+        const QString original = dir.filePath("o.png");
+        QVERIFY(pattern(32, 1).save(original));
+#ifdef Q_OS_UNIX // elsewhere QFile::link makes a shortcut file, not a link
+        QVERIFY(QFile::link(original, dir.filePath("soft.png")));
+        QVERIFY(Duplicates::exact({original, dir.filePath("soft.png")}).isEmpty());
+#endif
+        QVERIFY(Duplicates::exact({original, original}).isEmpty());
+#ifdef Q_OS_UNIX
+        QVERIFY(::link(QFile::encodeName(original), QFile::encodeName(dir.filePath("hard.png"))) == 0);
+        QVERIFY(Duplicates::exact({original, dir.filePath("hard.png")}).isEmpty());
+#endif
+    }
+
+    void i04_oneCopyOfAGroupSurvives()
+    {
+        QTemporaryDir dir;
+        const QString a = dir.filePath("a.png"), b = dir.filePath("b.png");
+        QVERIFY(pattern(16, 1).save(a));
+        QVERIFY(QFile::copy(a, b));
+        DuplicatesDialog dialog({{a, b}});
+        dialog.show();
+        auto *group = dialog.findChild<QTreeWidget *>()->topLevelItem(0);
+        group->child(0)->setCheckState(0, Qt::Checked);
+        group->child(1)->setCheckState(0, Qt::Checked);
+        QString warning;
+        answer<QMessageBox>(0, [&warning](QMessageBox *box) {
+            warning = box->text();
+            box->reject();
+        });
+        const auto buttons = dialog.findChildren<QPushButton *>();
+        for (QPushButton *button : buttons) {
+            if (button->text() == "Move Ticked to Trash")
+                button->click();
+        }
+        QTRY_VERIFY(warning.contains("at least one"));
+        QVERIFY(QFile::exists(a) && QFile::exists(b));
+    }
+
+    void i05_plainImagesAreNotSimilar()
+    {
+        QTemporaryDir dir;
+        QVERIFY(solid(64, 64, Qt::red).save(dir.filePath("r.png")));
+        QVERIFY(solid(64, 64, Qt::blue).save(dir.filePath("b.png")));
+        QVERIFY(Duplicates::similar({dir.filePath("r.png"), dir.filePath("b.png")}, 6).isEmpty());
+        // A resized copy of a detailed picture still matches.
+        QVERIFY(pattern(180, 3).save(dir.filePath("p.png")));
+        QVERIFY(pattern(180, 3).scaled(90, 90).save(dir.filePath("q.png")));
+        QCOMPARE(Duplicates::similar({dir.filePath("p.png"), dir.filePath("q.png")}, 6).size(), 1);
+    }
+
+    void i06_failedFullDecodeIsReported()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("big.png");
+        QVERIFY(solid(3000, 2000, Qt::red).save(path));
+        MainWindow window;
+        window.show();
+        window.open({path});
+        QTRY_VERIFY(view(window)->hasImage());
+        QApplication::clipboard()->clear();
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("broken");
+        file.close();
+        bool warned = false;
+        answer<QMessageBox>(0, [&warned](QMessageBox *box) {
+            warned = true;
+            box->accept();
+        });
+        trigger(window, "copyImage");
+        QTRY_VERIFY(warned);
+        QVERIFY(QApplication::clipboard()->image().isNull());
+    }
+
+    void i07_overwriteIsRecognisedThroughALink()
+    {
+        QTemporaryDir dir;
+        const QString original = dir.filePath("o.png");
+        QVERIFY(solid(4, 4, Qt::red).save(original));
+#ifdef Q_OS_UNIX
+        QVERIFY(QFile::link(original, dir.filePath("alias.png")));
+        QVERIFY(FileOps::isSameFile(original, dir.filePath("alias.png")));
+#endif
+        QVERIFY(FileOps::isSameFile(original, original));
+        QVERIFY(!FileOps::isSameFile(original, dir.filePath("new.png")));
+    }
+
+    void i08_closedImageStaysClosed()
+    {
+        QTemporaryDir dir;
+        for (int i = 0; i < 300; ++i)
+            QVERIFY(solid(2, 2, Qt::red).save(dir.filePath(QString::number(i) + ".png")));
+        for (const char *action : {"closeImage", "paste"}) {
+            MainWindow window;
+            window.show();
+            window.open({dir.filePath("0.png")});
+            QApplication::clipboard()->setImage(solid(7, 7, Qt::green));
+            trigger(window, action);
+            QTest::qWait(800); // long enough for a stale scan to arrive, if one could
+            QCOMPARE(view(window)->path(), QString());
+            QVERIFY(!status(window).contains("of"));
+        }
+    }
+
+    void i09_sortingDuringAScanKeepsTheFolder()
+    {
+        QTemporaryDir dir;
+        for (int i = 0; i < 50; ++i)
+            QVERIFY(solid(2, 2, Qt::red).save(dir.filePath(QString::number(i) + ".png")));
+        MainWindow window;
+        window.show();
+        window.open({dir.filePath("0.png")});
+        window.setSort(SortKey::Size);
+        QTRY_VERIFY(status(window).contains("of 50"));
+    }
+
+    void i10_missingFileIsAnError()
+    {
+        QTemporaryDir dir;
+        QVERIFY(solid(2, 2, Qt::red).save(dir.filePath("real.png")));
+        MainWindow window;
+        window.show();
+        window.open({dir.filePath("typo.png")});
+        QTRY_COMPARE(view(window)->message(), QStringLiteral("File not found."));
+        QTest::qWait(500);
+        QCOMPARE(window.windowTitle(), QStringLiteral("typo.png - Revelio"));
+    }
+
+    void i11_editedFileIsReloaded()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("a.png");
+        QVERIFY(solid(4, 4, Qt::red).save(path));
+        MainWindow window;
+        window.show();
+        window.open({path});
+        QTRY_VERIFY(view(window)->hasImage());
+        QVERIFY(solid(6, 6, Qt::blue).save(path));
+        QTRY_COMPARE(view(window)->imageSize(), QSize(6, 6));
+        // And again, after the watch has been renewed.
+        QVERIFY(solid(8, 8, Qt::green).save(path));
+        QTRY_COMPARE(view(window)->imageSize(), QSize(8, 8));
+    }
+
+    void i12_subfolderChangesAreSeen()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkdir("sub"));
+        QVERIFY(solid(2, 2, Qt::red).save(dir.filePath("sub/a.png")));
+        MainWindow window;
+        window.setRecursive(true, false);
+        window.show();
+        window.open({dir.path()});
+        QTRY_VERIFY(status(window).contains("of 1"));
+        QVERIFY(solid(2, 2, Qt::red).save(dir.filePath("sub/b.png")));
+        QTRY_VERIFY(status(window).contains("of 2"));
+    }
+
+    void i14_pageCounterIsForgotten()
+    {
+        MainWindow window;
+        window.show();
+        window.open({QStringLiteral(TEST_DATA_DIR "/pages.tiff")});
+        QTRY_VERIFY(status(window).contains("page 1/2"));
+        QApplication::clipboard()->setImage(solid(5, 5, Qt::red));
+        trigger(window, "paste");
+        QVERIFY(!status(window).contains("page"));
+    }
+
+    void i15_commandLineOptionsAreNotSaved()
+    {
+        MainWindow window;
+        window.setSort(SortKey::Size, false);
+        window.setRecursive(true, false);
+        QVERIFY(!QSettings().contains("sort/key"));
+        QVERIFY(!QSettings().contains("browse/recursive"));
+    }
+
+    void i18_filterWithoutMatchesIsNotAnEmptyFolder()
+    {
+        QTemporaryDir dir;
+        QVERIFY(solid(2, 2, Qt::red).save(dir.filePath("a.png")));
+        MainWindow window;
+        window.show();
+        window.open({dir.path()});
+        QTRY_VERIFY(view(window)->hasImage());
+        answer<QInputDialog>(0, [](QInputDialog *dialog) {
+            dialog->setTextValue("zzz");
+            dialog->accept();
+        });
+        trigger(window, "filter");
+        QVERIFY(solid(2, 2, Qt::red).save(dir.filePath("b.png"))); // forces a rescan
+        QTest::qWait(900);
+        QTRY_COMPARE(view(window)->message(), QStringLiteral("No file matches the filter."));
+    }
+
+    void i13_suggestsAWritableFormat()
+    {
+        QTemporaryDir dir;
+        QCOMPARE(FileOps::copySuggestion(dir.filePath("a.gif")), dir.filePath("a.png"));
+        QCOMPARE(FileOps::copySuggestion(dir.filePath("a.svg")), dir.filePath("a.png"));
+        QCOMPARE(FileOps::copySuggestion(dir.filePath("a.jpg")), dir.filePath("a.jpg"));
+    }
+
+    void i19_outsideFilesGoToAVisibleWindow()
+    {
+        QTemporaryDir dir;
+        QVERIFY(solid(2, 2, Qt::red).save(dir.filePath("a.png")));
+        QVERIFY(solid(2, 2, Qt::red).save(dir.filePath("b.png")));
+        MainWindow first, second;
+        first.show();
+        second.show();
+        first.close();
+        QCOMPARE(MainWindow::target(), &second);
+        MainWindow::openExternally({dir.filePath("a.png")});
+        QCOMPARE(second.windowTitle(), QStringLiteral("a.png - Revelio"));
+        QVERIFY(!first.isVisible());
+        QFileOpenEvent event(dir.filePath("b.png"));
+        QCoreApplication::sendEvent(qApp, &event);
+        QCOMPARE(second.windowTitle(), QStringLiteral("b.png - Revelio"));
+        QCOMPARE(first.windowTitle(), QStringLiteral("Revelio"));
+    }
+
+    void i22_toolsStopWhenAsked()
+    {
+        QTemporaryDir dir;
+        QVERIFY(pattern(32, 1).save(dir.filePath("a.png")));
+        QVERIFY(QFile::copy(dir.filePath("a.png"), dir.filePath("b.png")));
+        const QStringList files{dir.filePath("a.png"), dir.filePath("b.png")};
+        const std::atomic_bool stop{true};
+        QVERIFY(Duplicates::exact(files, &stop).isEmpty());
+        QVERIFY(Duplicates::similar(files, 6, &stop).isEmpty());
+        QCOMPARE(Duplicates::exact(files).size(), 1);
+    }
+
+    void i26_fileOperationsRunOffTheInterfaceThread()
+    {
+        QTemporaryDir dir;
+        QVERIFY(solid(2, 2, Qt::red).save(dir.filePath("a.png")));
+        MainWindow window;
+        window.show();
+        window.open({dir.filePath("a.png")});
+        QTRY_VERIFY(view(window)->hasImage());
+        answer<QMessageBox>(0, [](QMessageBox *box) { box->button(QMessageBox::Yes)->click(); });
+        trigger(window, "delete");
+        // The result is applied later, through the event loop.
+        QCOMPARE(window.windowTitle(), QStringLiteral("a.png - Revelio"));
+        QTRY_COMPARE(window.windowTitle(), QStringLiteral("Revelio"));
+        QVERIFY(!QFile::exists(dir.filePath("a.png")));
+    }
+
+    void i20_fitWidthStartsAtTheTop()
+    {
+        LoadResult tall;
+        tall.image = solid(100, 1000, Qt::red);
+        ImageView widget;
+        widget.resize(300, 300);
+        widget.setImage(tall);
+        widget.fitToWidth();
+        widget.setImage(tall); // the next picture
+        QCOMPARE(widget.imageTransform().map(QPointF(0, 0)).y(), 0.0);
+        widget.panBy(QPointF(0, -100000)); // to the bottom
+        widget.resize(300, 600);
+        QCoreApplication::processEvents();
+        widget.grab();
+        const double bottom = widget.imageTransform().map(QPointF(0, 1000)).y();
+        QVERIFY(bottom >= widget.height() - 0.5);
+    }
+
+    void i21_trackpadPansAndWheelZooms()
+    {
+        LoadResult big;
+        big.image = solid(2000, 2000, Qt::red);
+        ImageView widget;
+        widget.resize(300, 300);
+        widget.setImage(big);
+        widget.actualSize();
+        const QPointF at(150, 150);
+        auto wheel = [&](QPoint pixels, QPoint angle, Qt::KeyboardModifiers keys,
+                         Qt::ScrollPhase phase) {
+            QWheelEvent event(at, at, pixels, angle, Qt::NoButton, keys, phase, false);
+            QCoreApplication::sendEvent(&widget, &event);
+        };
+        // By default scrolling zooms, with any device.
+        wheel({0, 30}, {0, 120}, Qt::NoModifier, Qt::ScrollUpdate);
+        QCOMPARE(widget.zoom(), 1.25);
+        widget.actualSize();
+        widget.setScrollPans(true);
+        const double zoom = widget.zoom();
+        const QPointF before = widget.imageTransform().map(QPointF(0, 0));
+        wheel({-10, -20}, {-40, -80}, Qt::NoModifier, Qt::ScrollUpdate);
+        QCOMPARE(widget.zoom(), zoom);
+        QCOMPARE(widget.imageTransform().map(QPointF(0, 0)) - before, QPointF(-10, -20));
+        wheel({0, 30}, {0, 120}, Qt::ControlModifier, Qt::ScrollUpdate);
+        QVERIFY(widget.zoom() > zoom);
+        const double zoomed = widget.zoom();
+        wheel({}, {0, 120}, Qt::NoModifier, Qt::NoScrollPhase);
+        QCOMPARE(widget.zoom(), zoomed * 1.25);
+        // A mouse wheel on macOS carries pixel deltas as well; it must still zoom.
+        wheel({0, 10}, {0, 120}, Qt::NoModifier, Qt::NoScrollPhase);
+        QCOMPARE(widget.zoom(), zoomed * 1.25 * 1.25);
+    }
+
+    void i23_orientationMatchesQt_data()
+    {
+        QTest::addColumn<int>("orientation");
+        for (int i = 1; i <= 8; ++i)
+            QTest::newRow(qPrintable(QString::number(i))) << i;
+    }
+
+    void i23_orientationMatchesQt()
+    {
+        QFETCH(int, orientation);
+        const QString path = QStringLiteral(TEST_DATA_DIR "/orient%1.jpg").arg(orientation);
+        QImageReader reader(path);
+        reader.setAutoTransform(true);
+        const QImage expected = reader.read();
+        const LoadResult result = ImageLoader::decode(path);
+        QCOMPARE(result.size(), expected.size());
+        for (const QPoint &at : {QPoint(4, 4), QPoint(expected.width() - 5, 4),
+                                 QPoint(4, expected.height() - 5),
+                                 QPoint(expected.width() - 5, expected.height() - 5)})
+            QCOMPARE(result.image.pixel(at), expected.pixel(at));
+    }
+
+    void i24_framesDoNotPileUp()
+    {
+        Animator animator(QStringLiteral(TEST_DATA_DIR "/anim.gif"), "gif");
+        QSignalSpy spy(&animator, &Animator::frame);
+        QThread::msleep(700); // the interface is busy; frames are 100 ms apart
+        QCoreApplication::processEvents();
+        QCOMPARE(spy.count(), 1);
+        QTRY_VERIFY(spy.count() >= 3); // and playback carries on
+    }
+
+    void i25_zoomingAPageLoadsThatPage()
+    {
+        MainWindow window;
+        window.resize(300, 300);
+        window.show();
+        window.open({QStringLiteral(TEST_DATA_DIR "/bigpages.tiff")});
+        QTRY_VERIFY(view(window)->hasImage());
+        trigger(window, "nextPage");
+        QTRY_COMPARE(view(window)->page(), 1);
+        QVERIFY(view(window)->image().width() < 3000); // decoded for the screen
+        trigger(window, "actualSize");
+        QTRY_COMPARE(view(window)->image().width(), 3000);
+        QCOMPARE(view(window)->image().pixelColor(5, 5), QColor(Qt::blue));
+    }
+
+    void i28_hugeSvgIsNotRendered()
+    {
+        QTemporaryDir dir;
+        QFile file(dir.filePath("huge.svg"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("<svg xmlns='http://www.w3.org/2000/svg' width='100000' height='100000'/>");
+        file.close();
+        QImageReader::setAllocationLimit(1024);
+        ImageView widget;
+        widget.setImage(ImageLoader::decode(file.fileName()));
+        QVERIFY(widget.hasImage());
+        QVERIFY(widget.renderedImage().isNull());
+    }
+
+    void i16_nothingActsOnPixelsOfAnotherFile()
+    {
+        QTemporaryDir dir;
+        QVERIFY(solid(4, 4, Qt::red).save(dir.filePath("a.png")));
+        QVERIFY(solid(4, 4, Qt::blue).save(dir.filePath("b.png")));
+        MainWindow window;
+        window.show();
+        window.open({dir.path()});
+        QTRY_VERIFY(view(window)->hasImage());
+        trigger(window, "lockView"); // keeps the old picture up while loading
+        QApplication::clipboard()->clear();
+        trigger(window, "next");
+        trigger(window, "copyImage"); // b has not arrived yet
+        QVERIFY(QApplication::clipboard()->image().isNull());
+        QTRY_COMPARE(view(window)->path(), dir.filePath("b.png"));
+    }
+
+    void i17_renamingAnAnimationKeepsItPlaying()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QFile::copy(QStringLiteral(TEST_DATA_DIR "/anim.gif"), dir.filePath("a.gif")));
+        MainWindow window;
+        window.show();
+        window.open({dir.filePath("a.gif")});
+        QTRY_VERIFY(view(window)->isAnimated());
+        answer<QInputDialog>(0, [](QInputDialog *dialog) {
+            dialog->setTextValue("z.gif");
+            dialog->accept();
+        });
+        trigger(window, "rename");
+        QTRY_COMPARE(view(window)->path(), dir.filePath("z.gif"));
+        QTRY_VERIFY(view(window)->isAnimated());
+        const QColor first = view(window)->image().pixelColor(0, 0);
+        QTRY_VERIFY(view(window)->image().pixelColor(0, 0) != first);
+    }
+
+    void i44_fitOptionOverridesTheSavedViewForOneRun()
+    {
+        QSettings().setValue("view/fit", int(ImageView::Fit::Width));
+        QSettings().setValue("view/zoom", 250.0);
+        QTemporaryDir dir;
+        QVERIFY(solid(40, 30, Qt::red).save(dir.filePath("a.png")));
+        {
+            MainWindow window;
+            window.fitForThisRun();
+            window.show();
+            window.open({dir.filePath("a.png")});
+            QTRY_VERIFY(view(window)->hasImage());
+            QCOMPARE(view(window)->fitMode(), ImageView::Fit::Window);
+            window.close();
+        }
+        QCOMPARE(QSettings().value("view/fit").toInt(), int(ImageView::Fit::Width));
+        QCOMPARE(QSettings().value("view/zoom").toDouble(), 250.0);
+        // A fit mode chosen by hand is remembered as usual.
+        MainWindow window;
+        window.fitForThisRun();
+        window.show();
+        trigger(window, "fitHeight");
+        window.close();
+        QCOMPARE(QSettings().value("view/fit").toInt(), int(ImageView::Fit::Height));
+    }
+
+    void i45_extraFormatsAreRecognizedWithoutAFileName()
+    {
+        QCOMPARE(ExtraFormats::suffixFromContent("#?RADIANCE\n"), QByteArray("hdr"));
+        QCOMPARE(ExtraFormats::suffixFromContent("#?RGBE\n"), QByteArray("hdr"));
+        // Qt may read these itself on some systems; then it has already named them.
+        QCOMPARE(ExtraFormats::suffixFromContent("8BPS...."), QByteArray("psd"));
+        QCOMPARE(ExtraFormats::suffixFromContent("DDS ...."), QByteArray("dds"));
+        const QByteArray avif("\0\0\0\x18" "ftypmif1\0\0\0\0mif1avif", 24);
+        QCOMPARE(ExtraFormats::suffixFromContent(avif),
+                 ExtraFormats::isExtraSuffix("avif") ? QByteArray("avif") : QByteArray());
+        for (const QByteArray &other : {QByteArray(), QByteArray("8"), QByteArray("DD"), QByteArray("#?R"),
+                                        QByteArray("plain text, not a picture"),
+                                        QByteArray("\0\0\0\x18" "ftyp", 8),
+                                        QByteArray("\xff\xff\xff\xff" "ftypisom", 12),
+                                        QByteArray("II*\0\x08\0\0\0", 8)})
+            QVERIFY2(ExtraFormats::suffixFromContent(other).isEmpty(), other.toHex().constData());
+    }
+
+    void i46_movingToAnotherVolumeKeepsTheModificationTime()
+    {
+        // Needs a second file system: /dev/shm on Linux, or any folder named here.
+        QString other = qEnvironmentVariable("REVELIO_OTHER_VOLUME", QStringLiteral("/dev/shm"));
+        QTemporaryDir dir;
+        QTemporaryDir far(other + "/revelio-XXXXXX");
+        if (!far.isValid() || QStorageInfo(far.path()).device() == QStorageInfo(dir.path()).device())
+            QSKIP("No second volume to move to.");
+        const QDateTime old(QDate(2001, 2, 3), QTime(4, 5, 6));
+        for (const bool readOnly : {false, true}) {
+            const QString source = dir.filePath(readOnly ? "b.png" : "a.png");
+            QVERIFY(solid(4, 4, Qt::red).save(source));
+            QFile file(source);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(old, QFileDevice::FileModificationTime));
+            file.close();
+            if (readOnly)
+                QVERIFY(file.setPermissions(QFileDevice::ReadOwner));
+            const QFileDevice::Permissions before = QFile::permissions(source);
+            QString moved;
+            QCOMPARE(FileOps::moveTo(source, far.path(), &moved), QString());
+            QVERIFY(!QFileInfo::exists(source));
+            QCOMPARE(QFileInfo(moved).lastModified(), old);
+            QCOMPARE(QFile::permissions(moved), before);
+            QString copied;
+            QCOMPARE(FileOps::copyTo(moved, dir.path(), &copied), QString());
+            QCOMPARE(QFileInfo(copied).lastModified(), old);
+            QCOMPARE(QFile::permissions(copied), before);
+        }
+    }
+};
+
+QTEST_MAIN(RegressionTest)
+#include "tst_regressions.moc"

@@ -1,0 +1,223 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  # A manual run builds and tests all packages without publishing them.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
+env:
+  QT_VERSION: "6.12.1"
+  # Release tags must look like v1.2.3 or 1.2.3.
+  RELEASE_TAG: ${{ github.event.release.tag_name }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  qt-bundled:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # aqtinstall 3.3 cannot read the Windows x64 repository for Qt 6.11+.
+          # Remove the "qt" override once it can.
+          - { name: windows-amd64, runner: windows-2022, host: windows, arch: win64_msvc2022_64, qt: "6.10.3" }
+          - { name: windows-arm64, runner: windows-11-arm, host: windows_arm64, arch: win64_msvc2022_arm64 }
+          - { name: macos-arm64, runner: macos-15, host: mac, arch: clang_64 }
+          - { name: appimage-amd64, runner: ubuntu-22.04, host: linux, arch: linux_gcc_64, appimage: x86_64 }
+          - { name: appimage-arm64, runner: ubuntu-24.04-arm, host: linux_arm64, arch: linux_gcc_arm64, appimage: aarch64 }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # tags give non-release builds their version
+
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
+        with:
+          version: ${{ matrix.qt || env.QT_VERSION }}
+          host: ${{ matrix.host }}
+          arch: ${{ matrix.arch }}
+          modules: qtimageformats
+          cache: true
+
+      # A release uses its tag; other builds use the latest tag in the history.
+      - name: Set version
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            version="${RELEASE_TAG#v}"
+          else
+            version="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --match '[0-9]*' 2>/dev/null || true)"
+            version="${version#v}"
+            version="${version:-0.0.0}"
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Bad tag: $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libfontconfig1 libdbus-1-3
+          # AVIF, JPEG XL and OpenEXR are optional; the build uses them if they are installed.
+          sudo apt-get install -y libavif-dev libjxl-dev libopenexr-dev || echo "Optional image libraries not installed"
+
+      - name: Build
+        run: |
+          args=(-S . -B build -DCMAKE_BUILD_TYPE=Release -DREVELIO_VERSION="$VERSION" -DREVELIO_SYSTEM_EXIV2=OFF)
+          if [[ "$RUNNER_OS" == macOS ]]; then args+=(-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0); fi
+          if [[ "$RUNNER_OS" == Linux ]]; then args+=(-DCMAKE_INSTALL_PREFIX=/usr); fi
+          cmake "${args[@]}"
+          cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure || { for f in build/testlogs/*.log; do echo "::group::$f"; cat "$f"; echo "::endgroup::"; done; exit 1; }
+
+      - name: Package DMG
+        if: runner.os == 'macOS'
+        run: |
+          cd build
+          cpack -G DragNDrop
+          mkdir ../dist
+          cp ./*.dmg "../dist/Revelio-$VERSION-macos-arm64.dmg"
+
+      - name: Package Windows installer
+        if: runner.os == 'Windows'
+        run: |
+          command -v makensis || [[ -f "/c/Program Files (x86)/NSIS/makensis.exe" ]] || choco install nsis -y
+          cd build
+          cpack -G NSIS -C Release
+          mkdir ../dist
+          cp ./*.exe "../dist/Revelio-$VERSION-${{ matrix.name }}-setup.exe"
+
+      - name: Package AppImage
+        if: matrix.appimage
+        env:
+          ARCH: ${{ matrix.appimage }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          DESTDIR="$PWD/AppDir" cmake --install build
+          # Fixed releases with checksums; update both together.
+          base=https://github.com/linuxdeploy
+          curl -fsSLO "$base/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-$ARCH.AppImage"
+          curl -fsSLO "$base/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-$ARCH.AppImage"
+          sha256sum --check --ignore-missing <<'SUMS'
+          c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d  linuxdeploy-x86_64.AppImage
+          620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff  linuxdeploy-aarch64.AppImage
+          15106be885c1c48a021198e7e1e9a48ce9d02a86dd0a1848f00bdbf3c1c92724  linuxdeploy-plugin-qt-x86_64.AppImage
+          bf1c24aff6d749b5cf423afad6f15abd4440f81dec1aab95706b25f6667cdcf1  linuxdeploy-plugin-qt-aarch64.AppImage
+          SUMS
+          chmod +x linuxdeploy*.AppImage
+          mkdir dist
+          export QMAKE="$QT_ROOT_DIR/bin/qmake"
+          desktop=AppDir/usr/share/applications/io.github.pyprism.Revelio.desktop
+          # First gather the libraries, then record them in the notices, then pack.
+          "./linuxdeploy-$ARCH.AppImage" --appdir AppDir --plugin qt --desktop-file "$desktop"
+          notices="$(find AppDir -name THIRD-PARTY.md | head -n 1)"
+          {
+            printf '\n## Libraries in this AppImage\n\n'
+            find AppDir/usr/lib -name '*.so*' -printf '- %f\n' | sort
+          } >> "$notices"
+          OUTPUT="dist/Revelio-$VERSION-$ARCH.AppImage" \
+            "./linuxdeploy-$ARCH.AppImage" --appdir AppDir --output appimage --desktop-file "$desktop"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  # deb and rpm link against the distribution's own Qt packages.
+  distro-packages:
+    name: ${{ matrix.format }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { format: deb, arch: amd64, runner: ubuntu-24.04, image: "ubuntu:24.04" }
+          - { format: deb, arch: arm64, runner: ubuntu-24.04-arm, image: "ubuntu:24.04" }
+          - { format: rpm, arch: amd64, runner: ubuntu-24.04, image: "fedora:45" }
+          - { format: rpm, arch: arm64, runner: ubuntu-24.04-arm, image: "fedora:45" }
+    steps:
+      - name: Install dependencies (deb)
+        if: matrix.format == 'deb'
+        run: |
+          apt-get update
+          apt-get install -y build-essential cmake file git qt6-base-dev qt6-svg-dev qt6-image-formats-plugins libexiv2-dev pkg-config libgl1-mesa-dev \
+            libavif-dev libjxl-dev libopenexr-dev
+
+      - name: Install dependencies (rpm)
+        if: matrix.format == 'rpm'
+        run: dnf install -y gcc-c++ cmake make git rpm-build qt6-qtbase-devel qt6-qtsvg-devel qt6-qtimageformats exiv2-devel libavif-devel libjxl-devel OpenEXR-devel
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # tags give non-release builds their version
+
+      - name: Build and package
+        run: |
+          # The checkout belongs to another user inside the container.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            version="${RELEASE_TAG#v}"
+          else
+            version="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --match '[0-9]*' 2>/dev/null || true)"
+            version="${version#v}"
+            version="${version:-0.0.0}"
+          fi
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Bad tag: $version"; exit 1; }
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DREVELIO_VERSION="$version"
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure || { for f in build/testlogs/*.log; do echo "::group::$f"; cat "$f"; echo "::endgroup::"; done; exit 1; }
+          cd build
+          cpack -G "$(echo '${{ matrix.format }}' | tr '[:lower:]' '[:upper:]')"
+          mkdir ../dist
+          cp ./*.${{ matrix.format }} ../dist/
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.format }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    # Upload whatever was built, even if some platform failed.
+    if: ${{ !cancelled() && github.event_name == 'release' }}
+    needs: [qt-bundled, distro-packages]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Attach packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          files=(dist/*)
+          [[ ${#files[@]} -gt 0 ]] || { echo "Nothing was built"; exit 1; }
+          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Report failed platforms
+        if: contains(needs.*.result, 'failure')
+        run: |
+          echo "Some platform builds failed; this release is incomplete." >> "$GITHUB_STEP_SUMMARY"
+          exit 1

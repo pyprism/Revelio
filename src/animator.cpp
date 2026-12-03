@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Ashutosh Das
+
+#include "animator.h"
+
+#include <QImageReader>
+#include <QPointer>
+#include <QThreadPool>
+#include <QTimer>
+
+#include <memory>
+
+namespace {
+
+// Lives on the animator thread.
+class FrameWorker : public QObject
+{
+public:
+    FrameWorker(Animator *owner, const QString &path, const QByteArray &format)
+        : m_owner(owner), m_path(path), m_format(format), m_timer(this)
+    {
+        m_timer.setSingleShot(true);
+        connect(&m_timer, &QTimer::timeout, this, [this] { advance(); });
+    }
+
+    void setPaused(bool paused)
+    {
+        m_paused = paused;
+        if (paused)
+            m_timer.stop();
+        else
+            advance();
+    }
+
+    void setSpeed(double speed) { m_speed = qBound(0.1, speed, 10.0); }
+    void setLoop(Animator::Loop loop) { m_loop = loop; }
+
+    void back()
+    {
+        const int shown = m_index - 1; // m_index is the next frame to read
+        const int count = m_reader ? m_reader->imageCount() : 0;
+        jump(shown > 0 ? shown - 1 : (count > 0 ? count - 1 : 0));
+    }
+
+    // Shows frame `target` (-1 = the last one) and stops playing.
+    void jump(int target)
+    {
+        m_timer.stop();
+        m_paused = true;
+        m_inFlight = false;
+        if (!m_reader)
+            rewind();
+        const int count = m_reader->imageCount();
+        if (count > 0)
+            target = target < 0 ? count - 1 : qMin(target, count - 1);
+        else if (target < 0)
+            target = 0;
+        QImage image;
+        if (!m_reader->jumpToImage(target) || !m_reader->read(&image)) {
+            // A format that cannot seek: read from the start.
+            rewind();
+            for (int i = 0; i <= target; ++i) {
+                if (!m_reader->read(&image))
+                    break;
+            }
+        }
+        if (image.isNull())
+            return;
+        m_index = m_reader->currentImageNumber() + 1;
+        Animator *owner = m_owner;
+        const int shown = qMax(0, m_reader->currentImageNumber());
+        QMetaObject::invokeMethod(owner, [owner, image, shown] { emit owner->frame(image, shown); },
+                                  Qt::QueuedConnection);
+    }
+
+    // The next frame is only scheduled once the screen thread took this one, so
+    // a slow interface cannot let frames pile up in memory.
+    void taken(int delay)
+    {
+        m_inFlight = false;
+        if (!m_paused)
+            m_timer.start(delay);
+    }
+
+    void advance()
+    {
+        if (m_inFlight)
+            return;
+        QImage image;
+        if (!m_reader)
+            rewind();
+        if (!m_reader->canRead() || !m_reader->read(&image)) {
+            // The animation has ended.
+            if (m_loop != Animator::Loop::Forever) {
+                const bool toFirst = m_loop == Animator::Loop::Once;
+                Animator *owner = m_owner;
+                m_paused = true;
+                m_timer.stop();
+                if (toFirst)
+                    jump(0);
+                QMetaObject::invokeMethod(owner, [owner] { emit owner->finished(); },
+                                          Qt::QueuedConnection);
+                return;
+            }
+            rewind();
+            if (!m_reader->read(&image))
+                return; // damaged file: keep the last good frame
+        }
+        const int stored = m_reader->nextImageDelay();
+        const int delay = int((stored > 10 ? stored : 100) / m_speed);
+        const int index = qMax(0, m_reader->currentImageNumber());
+        m_index = index + 1;
+        m_inFlight = true;
+        Animator *owner = m_owner;
+        QMetaObject::invokeMethod(owner, [this, owner, image, index, delay] {
+            emit owner->frame(image, index);
+            // The owner's destructor joins this thread, so the worker is alive here.
+            QMetaObject::invokeMethod(this, [this, delay] { taken(delay); }, Qt::QueuedConnection);
+        }, Qt::QueuedConnection);
+    }
+
+private:
+    void rewind()
+    {
+        m_reader = std::make_unique<QImageReader>(m_path, m_format);
+        m_index = 0;
+    }
+
+    Animator *m_owner;
+    QString m_path;
+    QByteArray m_format;
+    std::unique_ptr<QImageReader> m_reader;
+    QTimer m_timer;
+    int m_index = 0;
+    double m_speed = 1.0;
+    Animator::Loop m_loop = Animator::Loop::Forever;
+    bool m_paused = false;
+    bool m_inFlight = false;
+};
+
+FrameWorker *frameWorker(QObject *object)
+{
+    return static_cast<FrameWorker *>(object);
+}
+
+} // namespace
+
+Animator::Animator(const QString &path, const QByteArray &format, QObject *parent)
+    : QObject(parent)
+    , m_worker(new FrameWorker(this, path, format))
+{
+    m_worker->moveToThread(&m_thread);
+    connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
+    // Playback that ran to its end has stopped: the screen side must say so too.
+    connect(this, &Animator::finished, this, [this] { m_paused = true; });
+    m_thread.start();
+    QMetaObject::invokeMethod(m_worker, [w = m_worker] { frameWorker(w)->advance(); });
+
+    // Count the frames and add up their delays on a thread of their own, so that
+    // playback is not held up. Only one frame is in memory at a time.
+    m_counter.reset(QThread::create([this, path, format] {
+        QImageReader reader(path, format);
+        int frames = 0;
+        qint64 total = 0;
+        QImage image;
+        while (!m_stopCounting && reader.read(&image)) {
+            ++frames;
+            const int delay = reader.nextImageDelay();
+            total += delay > 10 ? delay : 100;
+        }
+        if (!m_stopCounting)
+            QMetaObject::invokeMethod(this, [this, frames, total] { emit info(frames, total); },
+                                      Qt::QueuedConnection);
+    }));
+    m_counter->start();
+}
+
+Animator::~Animator()
+{
+    m_stopCounting = true;
+    m_counter->wait(); // it uses this object until it ends
+    m_thread.quit();
+    m_thread.wait();
+}
+
+void Animator::setPaused(bool paused)
+{
+    m_paused = paused;
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, paused] { frameWorker(w)->setPaused(paused); });
+}
+
+void Animator::step()
+{
+    if (m_paused)
+        QMetaObject::invokeMethod(m_worker, [w = m_worker] { frameWorker(w)->advance(); });
+}
+
+void Animator::setLoop(Loop loop)
+{
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, loop] { frameWorker(w)->setLoop(loop); });
+}
+
+void Animator::jumpTo(int index)
+{
+    m_paused = true;
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, index] { frameWorker(w)->jump(index); });
+}
+
+void Animator::stepBack()
+{
+    // The worker knows which frame is showing; ask it for the one before.
+    m_paused = true;
+    QMetaObject::invokeMethod(m_worker, [w = m_worker] { frameWorker(w)->back(); });
+}
+
+void Animator::setSpeed(double speed)
+{
+    QMetaObject::invokeMethod(m_worker, [w = m_worker, speed] { frameWorker(w)->setSpeed(speed); });
+}
