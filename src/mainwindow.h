@@ -54,6 +54,7 @@ public:
     void setRecursive(bool recursive, bool remember = true);
     void setSort(SortKey key, bool remember = true);
     void setZoomPercent(double percent);
+    void fitForThisRun(); // fit to the window, leaving the saved view setting alone
     void setPreload(bool preload) { m_preload = preload; }
     void enterFullScreen();
     // A set of images that is not a folder, for example favorites.
@@ -213,6 +214,7 @@ private:
     QString m_shownPath;
     bool m_loadingFull = false;
     bool m_preload = true;
+    bool m_fitForThisRun = false; // until a fit mode is chosen by hand
     QFileSystemWatcher *m_watcher;
     QTimer m_rescanTimer;
 
