@@ -26,6 +26,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QStorageInfo>
 #include <QStyleHints>
 #include <QTemporaryDir>
 #include <QTest>
@@ -678,6 +679,37 @@ private slots:
                                         QByteArray("\xff\xff\xff\xff" "ftypisom", 12),
                                         QByteArray("II*\0\x08\0\0\0", 8)})
             QVERIFY2(ExtraFormats::suffixFromContent(other).isEmpty(), other.toHex().constData());
+    }
+
+    void i46_movingToAnotherVolumeKeepsTheModificationTime()
+    {
+        // Needs a second file system: /dev/shm on Linux, or any folder named here.
+        QString other = qEnvironmentVariable("REVELIO_OTHER_VOLUME", QStringLiteral("/dev/shm"));
+        QTemporaryDir dir;
+        QTemporaryDir far(other + "/revelio-XXXXXX");
+        if (!far.isValid() || QStorageInfo(far.path()).device() == QStorageInfo(dir.path()).device())
+            QSKIP("No second volume to move to.");
+        const QDateTime old(QDate(2001, 2, 3), QTime(4, 5, 6));
+        for (const bool readOnly : {false, true}) {
+            const QString source = dir.filePath(readOnly ? "b.png" : "a.png");
+            QVERIFY(solid(4, 4, Qt::red).save(source));
+            QFile file(source);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(old, QFileDevice::FileModificationTime));
+            file.close();
+            if (readOnly)
+                QVERIFY(file.setPermissions(QFileDevice::ReadOwner));
+            const QFileDevice::Permissions before = QFile::permissions(source);
+            QString moved;
+            QCOMPARE(FileOps::moveTo(source, far.path(), &moved), QString());
+            QVERIFY(!QFileInfo::exists(source));
+            QCOMPARE(QFileInfo(moved).lastModified(), old);
+            QCOMPARE(QFile::permissions(moved), before);
+            QString copied;
+            QCOMPARE(FileOps::copyTo(moved, dir.path(), &copied), QString());
+            QCOMPARE(QFileInfo(copied).lastModified(), old);
+            QCOMPARE(QFile::permissions(copied), before);
+        }
     }
 };
 
