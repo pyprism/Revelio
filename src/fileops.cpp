@@ -60,16 +60,20 @@ QString whyFailed(const QString &what, const QString &path, const QString &targe
 // file can only be set while it is made writable for the moment.
 void restoreAttributes(const QString &path, const QDateTime &modified, QFileDevice::Permissions permissions)
 {
+    // The "user" flags say what this process may do (root may write anything). Setting
+    // them would change the owner's bits, so only the file's own bits are restored.
+    const QFileDevice::Permissions user = QFileDevice::ReadUser | QFileDevice::WriteUser | QFileDevice::ExeUser;
+    const QFileDevice::Permissions own = permissions & ~user;
     QFile file(path);
     if (QFileInfo(path).lastModified() != modified) {
-        file.setPermissions(permissions | QFileDevice::WriteOwner | QFileDevice::WriteUser);
+        file.setPermissions(own | QFileDevice::WriteOwner);
         if (file.open(QIODevice::ReadWrite)) {
             file.setFileTime(modified, QFileDevice::FileModificationTime);
             file.close();
         }
     }
-    if (file.permissions() != permissions)
-        file.setPermissions(permissions);
+    if ((file.permissions() & ~user) != own)
+        file.setPermissions(own);
 }
 }
 
