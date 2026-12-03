@@ -38,7 +38,7 @@ jobs:
           - { name: appimage-amd64, runner: ubuntu-22.04, host: linux, arch: linux_gcc_64, appimage: x86_64 }
           - { name: appimage-arm64, runner: ubuntu-24.04-arm, host: linux_arm64, arch: linux_gcc_arm64, appimage: aarch64 }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # tags give non-release builds their version
 
@@ -164,7 +164,7 @@ jobs:
         if: matrix.format == 'rpm'
         run: dnf install -y gcc-c++ cmake make git rpm-build qt6-qtbase-devel qt6-qtsvg-devel qt6-qtimageformats exiv2-devel libavif-devel libjxl-devel OpenEXR-devel
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # tags give non-release builds their version
 
