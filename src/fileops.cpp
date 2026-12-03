@@ -55,6 +55,22 @@ QString whyFailed(const QString &what, const QString &path, const QString &targe
     return detail.isEmpty() ? tr("%1 failed.\n%2").arg(what, name)
                             : tr("%1 failed: %2\n%3").arg(what, detail, name);
 }
+
+// Gives a copy the date and permissions of its original. The date of a read-only
+// file can only be set while it is made writable for the moment.
+void restoreAttributes(const QString &path, const QDateTime &modified, QFileDevice::Permissions permissions)
+{
+    QFile file(path);
+    if (QFileInfo(path).lastModified() != modified) {
+        file.setPermissions(permissions | QFileDevice::WriteOwner | QFileDevice::WriteUser);
+        if (file.open(QIODevice::ReadWrite)) {
+            file.setFileTime(modified, QFileDevice::FileModificationTime);
+            file.close();
+        }
+    }
+    if (file.permissions() != permissions)
+        file.setPermissions(permissions);
+}
 }
 
 QString FileOps::rename(const QString &path, const QString &newName, QString *newPath)
@@ -90,13 +106,11 @@ QString FileOps::freeName(const QString &directory, const QString &fileName)
 QString FileOps::copyTo(const QString &path, const QString &directory, QString *newPath)
 {
     const QString target = freeName(directory, QFileInfo(path).fileName());
+    const QDateTime modified = QFileInfo(path).lastModified();
+    const QFileDevice::Permissions permissions = QFile::permissions(path);
     if (!QFile::copy(path, target))
         return whyFailed(tr("Copy"), path, directory);
-    QFile copy(target);
-    if (copy.open(QIODevice::ReadWrite)) {
-        copy.setFileTime(QFileInfo(path).lastModified(), QFileDevice::FileModificationTime);
-        copy.close();
-    }
+    restoreAttributes(target, modified, permissions);
     if (newPath)
         *newPath = target;
     return {};
@@ -107,9 +121,13 @@ QString FileOps::moveTo(const QString &path, const QString &directory, QString *
     if (QFileInfo(path).absolutePath() == QDir(directory).absolutePath())
         return tr("The file is already in that folder.");
     const QString target = freeName(directory, QFileInfo(path).fileName());
-    // QFile::rename falls back to copy and delete across volumes.
+    const QDateTime modified = QFileInfo(path).lastModified();
+    const QFileDevice::Permissions permissions = QFile::permissions(path);
+    // QFile::rename falls back to copy and delete across volumes, and with some
+    // versions of Qt the new file then has a new date.
     if (!QFile::rename(path, target))
         return whyFailed(tr("Move"), path, directory, true);
+    restoreAttributes(target, modified, permissions);
     if (newPath)
         *newPath = target;
     return {};
