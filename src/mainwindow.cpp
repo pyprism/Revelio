@@ -418,11 +418,20 @@ void MainWindow::createActions()
 
     // View
     auto *fit = command(view, "fit", tr("&Fit to Window"), {K(Qt::Key_F)},
-                        [this] { m_view->fitToWindow(); });
+                        [this] {
+                            m_fitForThisRun = false;
+                            m_view->fitToWindow();
+                        });
     command(view, "fitWidth", tr("Fit to &Width"), {K(Qt::Key_W)},
-            [this] { m_view->fitToWidth(); });
+            [this] {
+                m_fitForThisRun = false;
+                m_view->fitToWidth();
+            });
     command(view, "fitHeight", tr("Fit to Hei&ght"), {K(Qt::SHIFT | Qt::Key_H)},
-            [this] { m_view->fitToHeight(); });
+            [this] {
+                m_fitForThisRun = false;
+                m_view->fitToHeight();
+            });
     auto *actual = command(view, "actualSize", tr("&Actual Size"), {K(Qt::Key_1)},
                            [this] { m_view->actualSize(); });
     command(view, "zoomIn", tr("Zoom &In"),
@@ -1591,6 +1600,12 @@ void MainWindow::enterFullScreen()
         toggleFullScreen();
 }
 
+void MainWindow::fitForThisRun()
+{
+    m_fitForThisRun = true;
+    m_view->setDefaultView(ImageView::Fit::Window);
+}
+
 void MainWindow::setZoomPercent(double percent)
 {
     m_view->setZoomPercent(percent);
@@ -1707,10 +1722,12 @@ void MainWindow::closeEvent(QCloseEvent *event)
     settings.setValue("window/geometry", saveGeometry());
     settings.setValue("window/state", saveState());
     settings.setValue("session/last", m_shownPath);
-    settings.setValue("view/fit", int(m_view->preferredFit()));
-    const bool rememberZoom = settings.value("view/rememberZoom", false).toBool();
-    settings.setValue("view/zoom", rememberZoom && m_view->hasImage() && m_view->fitMode() == ImageView::Fit::None
-                                       ? m_view->zoom() * 100.0
-                                       : 0.0);
+    if (!m_fitForThisRun) {
+        settings.setValue("view/fit", int(m_view->preferredFit()));
+        const bool rememberZoom = settings.value("view/rememberZoom", false).toBool();
+        settings.setValue("view/zoom", rememberZoom && m_view->hasImage() && m_view->fitMode() == ImageView::Fit::None
+                                           ? m_view->zoom() * 100.0
+                                           : 0.0);
+    }
     QMainWindow::closeEvent(event);
 }
