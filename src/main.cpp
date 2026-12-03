@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Ashutosh Das
 
+#include "extraformats.h"
 #include "mainwindow.h"
 #include "metadata.h"
 #include "settingsio.h"
@@ -118,7 +119,9 @@ int main(int argc, char *argv[])
         QBuffer buffer;
         buffer.setData(bytes);
         buffer.open(QIODevice::ReadOnly);
-        const QByteArray format = QImageReader(&buffer).format();
+        QByteArray format = QImageReader(&buffer).format();
+        if (format.isEmpty())
+            format = ExtraFormats::suffixFromContent(bytes.left(64));
         if (format.isEmpty()) {
             // Plain stderr: the logging of some distributions goes to the journal instead.
             std::fputs("Standard input is not an image Revelio can read.\n", stderr);
@@ -176,6 +179,10 @@ int main(int argc, char *argv[])
     if (parser.isSet(QStringLiteral("fullscreen")))
         window.enterFullScreen();
 
+    const bool fit = parser.isSet(QStringLiteral("fit"));
+    if (fit)
+        window.fitForThisRun();
+
     bool restored = false;
     if (paths.isEmpty() && urls.isEmpty() && settings.value("session/restoreTabs", false).toBool())
         restored = window.restoreSession();
@@ -192,7 +199,6 @@ int main(int argc, char *argv[])
     const double zoom = parser.value(QStringLiteral("zoom")).toDouble();
     const int interval = parser.value(QStringLiteral("slideshow-interval")).toInt();
     const bool slideshow = parser.isSet(QStringLiteral("slideshow"));
-    const bool fit = parser.isSet(QStringLiteral("fit"));
     if (zoom > 0 || slideshow) {
         // Both need an image, which loads asynchronously.
         auto *timer = new QTimer(&window);
