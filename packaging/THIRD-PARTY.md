@@ -11,7 +11,6 @@ The deb and rpm packages use the libraries provided by the distribution instead.
 | libavif and its AV1 decoder (AppImage, if present at build time) | BSD-2-Clause (decoders: BSD-2-Clause, Apache-2.0) | https://github.com/AOMediaCodec/libavif |
 | libjxl (AppImage, if present at build time) | BSD-3-Clause | https://github.com/libjxl/libjxl |
 | OpenEXR and Imath (AppImage, if present at build time) | BSD-3-Clause | https://github.com/AcademySoftwareFoundation/openexr |
-
 | Microsoft Visual C++ runtime (Windows installer only) | Microsoft redistributable terms | https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist |
 
 AppImage packages also contain system libraries from the build machine; they are listed at the
