@@ -4,6 +4,7 @@
 // Opening an image from an http or https address. The only network access in
 // Revelio, and it happens only after the user asked for this one address.
 
+#include "extraformats.h"
 #include "mainwindow.h"
 
 #include <QFile>
@@ -155,7 +156,12 @@ void MainWindow::downloadFinished(QNetworkReply *reply, const QUrl &url)
     }
     // Is it a picture Revelio can show?
     // Not kept open: Windows cannot rename a file that is still open.
-    const QByteArray format = QImageReader::imageFormat(stored);
+    QByteArray format = QImageReader::imageFormat(stored);
+    if (format.isEmpty()) {
+        QFile head(stored);
+        if (head.open(QIODevice::ReadOnly))
+            format = ExtraFormats::suffixFromContent(head.read(64));
+    } // closed again here
     if (format.isEmpty()) {
         fail(tr("That address is not an image Revelio can read."));
         return;
