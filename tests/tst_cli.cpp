@@ -107,6 +107,25 @@ private slots:
         process.waitForFinished(5000);
     }
 
+    void anExtraFormatOnStandardInputIsOpened()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("The Windows program has no console, so standard input and error are not connected.");
+#endif
+        QTemporaryDir home;
+        QProcess process;
+        process.setProcessEnvironment(environment(home.path()));
+        process.start(REVELIO_EXE, {"-"});
+        QVERIFY(process.waitForStarted());
+        // A 3 x 2 Radiance HDR picture, which Qt itself cannot read.
+        process.write("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 3\n" + QByteArray(24, char(128)));
+        process.closeWriteChannel();
+        QVERIFY(!process.waitForFinished(2500));
+        QCOMPARE(process.state(), QProcess::Running);
+        process.kill();
+        process.waitForFinished(5000);
+    }
+
     void portableModeKeepsSettingsNextToTheProgram()
     {
         const QString folder = programFolder();
