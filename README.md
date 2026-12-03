@@ -1,8 +1,7 @@
-# Revelio
+# Revelio [![Tests](https://github.com/pyprism/Revelio/actions/workflows/tests.yml/badge.svg)](https://github.com/pyprism/Revelio/actions/workflows/tests.yml) [![Release](https://github.com/pyprism/Revelio/actions/workflows/release.yml/badge.svg)](https://github.com/pyprism/Revelio/actions/workflows/release.yml) ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/pyprism/Revelio/total)
+
 
 Lightweight, memory-efficient, cross-platform image viewer written in Qt/C++.
-
-**Status:** early development.
 
 ## Features
 
