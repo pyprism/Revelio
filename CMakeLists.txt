@@ -17,6 +17,8 @@ qt_standard_project_setup()
 qt_add_library(revelio_core STATIC
     src/animator.cpp src/animator.h
     src/batch.cpp src/batch.h
+    src/clitool.cpp src/clitool.h
+    src/commandline.cpp src/commandline.h
     src/contactsheet.cpp src/contactsheet.h
     src/dialogs.cpp src/dialogs.h
     src/extraformats.cpp src/extraformats.h
@@ -30,18 +32,35 @@ qt_add_library(revelio_core STATIC
     src/mainwindow.cpp src/mainwindow.h
     src/mainwindow_browse.cpp
     src/mainwindow_batch.cpp
+    src/mainwindow_launch.cpp
     src/mainwindow_tabs.cpp
     src/mainwindow_url.cpp
     src/mainwindow_view.cpp
     src/metadata.cpp src/metadata.h
     src/playlist.cpp src/playlist.h
     src/progress.cpp src/progress.h
-    src/settingsio.cpp src/settingsio.h)
+    src/settingsio.cpp src/settingsio.h
+    src/mainwindow_chrome.cpp
+    src/mainwindow_panels.cpp
+    src/ui/canvasmarks.cpp src/ui/canvasmarks.h
+    src/ui/commandpalette.cpp src/ui/commandpalette.h
+    src/ui/controlbar.cpp src/ui/controlbar.h
+    src/ui/icons.cpp src/ui/icons.h
+    src/ui/overlay.cpp src/ui/overlay.h
+    src/ui/panelheader.cpp src/ui/panelheader.h
+    src/ui/shortcutsheet.cpp src/ui/shortcutsheet.h
+    src/ui/startscreen.cpp src/ui/startscreen.h
+    src/ui/theme.cpp src/ui/theme.h)
 target_include_directories(revelio_core PUBLIC src)
 target_link_libraries(revelio_core PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network Qt6::PrintSupport)
 if(TARGET Qt6::DBus)
     target_link_libraries(revelio_core PRIVATE Qt6::DBus)
 endif()
+qt_add_resources(revelio_core ui_icons PREFIX "/" FILES
+    icons/ui/fit.svg icons/ui/folder.svg icons/ui/image.svg icons/ui/info.svg icons/ui/keyboard.svg
+    icons/ui/more.svg icons/ui/next.svg icons/ui/paste.svg icons/ui/previous.svg icons/ui/rotate.svg
+    icons/ui/search.svg icons/ui/zoom-in.svg icons/ui/zoom-out.svg
+    icons/ui/close.svg icons/ui/grid.svg icons/ui/list.svg icons/ui/map.svg)
 include(cmake/Exiv2.cmake)
 
 # More image formats. macOS and Windows read them with the system's codecs. Elsewhere the
@@ -88,6 +107,12 @@ message(STATUS "More image formats: AVIF=${libavif_FOUND} JXL=${LIBJXL_FOUND} EX
 qt_add_executable(revelio src/main.cpp)
 target_compile_definitions(revelio PRIVATE REVELIO_VERSION="${REVELIO_VERSION_TEXT}")
 target_link_libraries(revelio PRIVATE revelio_core)
+if(REVELIO_WITH_EXIV2) # for --version
+    target_compile_definitions(revelio PRIVATE REVELIO_HAVE_EXIV2)
+endif()
+if(WIN32)
+    target_link_libraries(revelio PRIVATE shell32) # CommandLineToArgvW
+endif()
 qt_add_resources(revelio app_icon PREFIX "/" FILES icon/icon.png)
 
 include(CTest)
@@ -115,6 +140,9 @@ if(APPLE)
     endif()
     set_source_files_properties(icon/icon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_sources(revelio PRIVATE icon/icon.icns)
+    # The revelio command for terminals; Help > Install Command Line Tool links it.
+    set_source_files_properties(packaging/macos/revelio PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(revelio PRIVATE packaging/macos/revelio)
     set_target_properties(revelio PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/packaging/Info.plist.in
@@ -142,6 +170,12 @@ elseif(WIN32)
     set_target_properties(revelio PROPERTIES WIN32_EXECUTABLE TRUE)
     target_sources(revelio PRIVATE packaging/revelio.rc)
     install(TARGETS revelio RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    # revelio.com, the command for terminals: it runs revelio.exe and waits for its answer.
+    add_executable(revelio-launcher packaging/windows/launcher.cpp)
+    set_target_properties(revelio-launcher PROPERTIES
+        OUTPUT_NAME revelio SUFFIX .com PDB_NAME revelio-launcher
+        MSVC_RUNTIME_LIBRARY MultiThreaded) # no runtime libraries of its own to find
+    install(TARGETS revelio-launcher RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(FILES LICENSE README.md packaging/THIRD-PARTY.md DESTINATION .)
     install(DIRECTORY packaging/licenses DESTINATION .)
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -159,6 +193,12 @@ else()
         RENAME io.github.pyprism.Revelio.png)
     install(FILES LICENSE README.md packaging/THIRD-PARTY.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
     install(DIRECTORY packaging/licenses DESTINATION ${CMAKE_INSTALL_DOCDIR})
+    # The manual page and shell completions of the revelio command.
+    install(FILES packaging/revelio.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+    install(FILES packaging/completions/revelio.bash
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions RENAME revelio)
+    install(FILES packaging/completions/_revelio DESTINATION ${CMAKE_INSTALL_DATADIR}/zsh/site-functions)
+    install(FILES packaging/completions/revelio.fish DESTINATION ${CMAKE_INSTALL_DATADIR}/fish/vendor_completions.d)
 endif()
 
 set(CPACK_PACKAGE_NAME revelio)
@@ -185,7 +225,7 @@ set(_associations jpg jpeg png gif bmp webp tif tiff ico svg)
 set(_nsis_install [=[
 WriteRegStr HKLM "Software\Classes\Revelio.Image" "" "Revelio image"
 WriteRegStr HKLM "Software\Classes\Revelio.Image\DefaultIcon" "" "$INSTDIR\bin\revelio.exe,0"
-WriteRegStr HKLM "Software\Classes\Revelio.Image\shell\open\command" "" '"$INSTDIR\bin\revelio.exe" "%1"'
+WriteRegStr HKLM "Software\Classes\Revelio.Image\shell\open\command" "" '"$INSTDIR\bin\revelio.exe" --gather "%1"'
 WriteRegStr HKLM "Software\Revelio\Capabilities" "ApplicationName" "Revelio"
 WriteRegStr HKLM "Software\Revelio\Capabilities" "ApplicationDescription" "Lightweight image viewer"
 WriteRegStr HKLM "Software\RegisteredApplications" "Revelio" "Software\Revelio\Capabilities"
@@ -209,6 +249,10 @@ foreach(_var _nsis_install _nsis_uninstall)
     string(REPLACE "\"" "\\\"" ${_var} "${${_var}}")
 endforeach()
 set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "${_nsis_install}")
+# Offer to put the bin folder (with revelio.com) on the PATH; packaging/windows holds the
+# options page, on which adding it for the current user is chosen beforehand.
+set(CPACK_NSIS_MODIFY_PATH ON)
+list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows")
 set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS "${_nsis_uninstall}")
 
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)

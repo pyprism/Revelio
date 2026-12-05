@@ -122,6 +122,34 @@ class FormatTest : public QObject
         return data + table + body;
     }
 
+    // An 8-bit RGB Photoshop file from rows already coded with PackBits, channel by channel.
+    static QByteArray psdCoded(int width, int height, const QList<QByteArray> &rows)
+    {
+        QByteArray data("8BPS");
+        put16be(data, 1);
+        data.append(QByteArray(6, '\0'));
+        put16be(data, quint16(rows.size() / height));
+        put32be(data, quint32(height));
+        put32be(data, quint32(width));
+        put16be(data, 8);
+        put16be(data, 3);
+        put32be(data, 0);
+        put32be(data, 0);
+        put32be(data, 0);
+        put16be(data, 1);
+        QByteArray body;
+        for (const QByteArray &row : rows) {
+            put16be(data, quint16(row.size()));
+            body += row;
+        }
+        return data + body;
+    }
+    // 300 equal bytes in the fewest PackBits can take: runs of 128, 128 and 44.
+    static QByteArray wideRun(char value)
+    {
+        return QByteArray("\x81") + value + "\x81" + value + "\xD5" + value;
+    }
+
     // A TIFF that holds a camera-style JPEG preview in its second directory, with the
     // orientation of the camera (6 = rotate clockwise to show upright).
     static QByteArray rawLikeFile(const QImage &preview, int orientation)
@@ -232,6 +260,19 @@ private slots:
         const QImage dx10 = ExtraFormats::readDds(data, &error);
         QVERIFY2(!dx10.isNull(), qPrintable(error));
         QCOMPARE(dx10.pixelColor(2, 2), QColor(0, 255, 0));
+
+        // A DX10 header around plain RGBA (format 28) and BGRA (format 87).
+        data = ddsHeader(2, 1, 4, kDx10) + QByteArray(20, '\0');
+        put32(data, 128, 28);
+        data += QByteArray::fromHex("ff000080" "0000ff40"); // R G B A
+        const QImage rgba = ExtraFormats::readDds(data, &error);
+        QVERIFY2(!rgba.isNull(), qPrintable(error));
+        QCOMPARE(rgba.pixelColor(0, 0), QColor(255, 0, 0, 128));
+        QCOMPARE(rgba.pixelColor(1, 0), QColor(0, 0, 255, 64));
+        put32(data, 128, 87);
+        const QImage bgra = ExtraFormats::readDds(data, &error);
+        QVERIFY2(!bgra.isNull(), qPrintable(error));
+        QCOMPARE(bgra.pixelColor(0, 0), QColor(0, 0, 255, 128));
     }
 
     void ddsRejectsDamagedFiles()
@@ -248,6 +289,34 @@ private slots:
         data = ddsHeader(4, 4, 4, 0x12345678);
         QVERIFY(ExtraFormats::readDds(data, &error).isNull());
         QVERIFY(error.contains("not supported"));
+    }
+
+    void ddsRefusesHugeClaimsWithLittleData()
+    {
+        // Each path claims 16384 x 16384, a legal size, with only a few bytes behind it.
+        QString error;
+        QByteArray data = ddsHeader(16384, 16384, 0x41, 0, 32, 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
+        data += QByteArray(16, '\0');
+        QVERIFY(ExtraFormats::readDds(data, &error).isNull());
+        QVERIFY2(error.contains("cut short"), qPrintable(error));
+
+        data = ddsHeader(16384, 16384, 4, kDx10) + QByteArray(20, '\0');
+        put32(data, 128, 28);
+        data += QByteArray(16, '\0');
+        error.clear();
+        QVERIFY(ExtraFormats::readDds(data, &error).isNull());
+        QVERIFY2(error.contains("cut short"), qPrintable(error));
+
+        data = ddsHeader(16384, 16384, 4, kDxt5) + QByteArray(16, '\0');
+        error.clear();
+        QVERIFY(ExtraFormats::readDds(data, &error).isNull());
+        QVERIFY2(error.contains("cut short"), qPrintable(error));
+
+        // The DX10 extension itself is missing.
+        data = ddsHeader(4, 4, 4, kDx10) + QByteArray(10, '\0');
+        error.clear();
+        QVERIFY(ExtraFormats::readDds(data, &error).isNull());
+        QVERIFY2(error.contains("cut short"), qPrintable(error));
     }
 
     // ------------------------------------------------------------ HDR
@@ -296,6 +365,45 @@ private slots:
         QVERIFY(ExtraFormats::readRadianceHdr(data, &error).isNull());
         QVERIFY(ExtraFormats::readRadianceHdr("#?RADIANCE\nFORMAT=32-bit_rle_xyze\n\n-Y 1 +X 1\n....", &error).isNull());
         QVERIFY(ExtraFormats::readRadianceHdr("plain text", &error).isNull());
+        // A few bytes claiming 300 megapixels are refused before anything is allocated.
+        data = hdrHeader("-Y 30000 +X 10000") + QByteArray::fromHex("0202" "2710") + QByteArray(8, char(255));
+        QVERIFY(ExtraFormats::readRadianceHdr(data, &error).isNull());
+        QVERIFY(error.contains("cut short"));
+    }
+
+    void radianceHdrSizeCheckKeepsTheSmallestValidFiles()
+    {
+        QString error;
+        // Width 128 coded in the fewest bytes possible: per channel a run of 127, then of 1.
+        QByteArray data = hdrHeader("-Y 1 +X 128") + QByteArray::fromHex("0202" "0080");
+        for (int channel = 0; channel < 4; ++channel) {
+            const char value = char(channel == 3 ? 129 : 128);
+            data.append(char(128 + 127));
+            data.append(value);
+            data.append(char(128 + 1));
+            data.append(value);
+        }
+        QImage image = ExtraFormats::readRadianceHdr(data, &error);
+        QVERIFY2(!image.isNull(), qPrintable(error));
+        QCOMPARE(image.size(), QSize(128, 1));
+        QCOMPARE(image.pixelColor(127, 0), image.pixelColor(0, 0));
+        QVERIFY(image.pixelColor(127, 0).red() > 150);
+        // One byte less is cut short.
+        data.chop(1);
+        QVERIFY(ExtraFormats::readRadianceHdr(data, &error).isNull());
+        QVERIFY2(error.contains("cut short"), qPrintable(error));
+
+        // A width that could be run-length coded, stored flat instead.
+        data = hdrHeader("-Y 2 +X 8") + QByteArray(64, char(128));
+        image = ExtraFormats::readRadianceHdr(data, &error);
+        QVERIFY2(!image.isNull(), qPrintable(error));
+        QCOMPARE(image.size(), QSize(8, 2));
+
+        // Flat rows four bytes short.
+        data = hdrHeader("-Y 4 +X 4") + QByteArray(60, char(128));
+        error.clear();
+        QVERIFY(ExtraFormats::readRadianceHdr(data, &error).isNull());
+        QVERIFY2(error.contains("cut short"), qPrintable(error));
     }
 
     // ------------------------------------------------------------ Photoshop
@@ -349,6 +457,36 @@ private slots:
         big[5] = 2; // version 2: a large document
         QVERIFY(ExtraFormats::readPsd(big, &error).isNull());
         QVERIFY(ExtraFormats::readPsd("8BPS", &error).isNull());
+    }
+
+    void photoshopRunLengthRowsAreCheckedFirst()
+    {
+        QString error;
+        // 300 pixels a row, each row in the fewest bytes PackBits allows: still read.
+        const QByteArray red = wideRun(char(200)), green = wideRun(char(100)), blue = wideRun(char(50));
+        QImage image = ExtraFormats::readPsd(psdCoded(300, 1, {red, green, blue}), &error);
+        QVERIFY2(!image.isNull(), qPrintable(error));
+        QCOMPARE(image.size(), QSize(300, 1));
+        QCOMPARE(image.pixelColor(0, 0), QColor(200, 100, 50));
+        QCOMPARE(image.pixelColor(299, 0), QColor(200, 100, 50));
+
+        // Channels past color and alpha are skipped, so their rows may be anything.
+        image = ExtraFormats::readPsd(psdCoded(300, 1, {red, green, blue, wideRun(char(128)), QByteArray()}), &error);
+        QVERIFY2(!image.isNull(), qPrintable(error));
+        QCOMPARE(image.pixelColor(150, 0), QColor(200, 100, 50, 128));
+
+        // A color row too short to fill 300 pixels.
+        error.clear();
+        QVERIFY(ExtraFormats::readPsd(psdCoded(300, 1, {red, QByteArray("\x81\x64", 2), blue}), &error).isNull());
+        QVERIFY2(error.contains("damaged"), qPrintable(error));
+
+        // The row table claims more bytes than the file holds.
+        QByteArray data = psdCoded(300, 1, {red, green, blue});
+        data[40] = char(0xFF); // the first row length, just after the header and the compression
+        data[41] = char(0xFF);
+        error.clear();
+        QVERIFY(ExtraFormats::readPsd(data, &error).isNull());
+        QVERIFY2(error.contains("cut short"), qPrintable(error));
     }
 
     // ------------------------------------------------------------ RAW

@@ -23,6 +23,10 @@
 #include <QImageReader>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QStackedWidget>
+#include <QScrollBar>
+#include <QScrollArea>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLocale>
@@ -38,6 +42,9 @@
 #include <QTableWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <functional>
 
 QString SettingsDialog::conflict(const QList<QPair<QString, QList<QKeySequence>>> &shortcuts)
 {
@@ -56,109 +63,303 @@ QString SettingsDialog::conflict(const QList<QPair<QString, QList<QKeySequence>>
     return {};
 }
 
-SettingsDialog::SettingsDialog(const QList<QAction *> &actions, QWidget *parent)
+namespace {
+// The Preferences search field's keys: arrows choose a category, Enter goes into it,
+// Esc clears the search before it closes the dialog.
+class SearchKeys : public QObject
+{
+public:
+    SearchKeys(QLineEdit *field, std::function<void(int)> step, std::function<void()> enter)
+        : QObject(field), m_field(field), m_step(std::move(step)), m_enter(std::move(enter))
+    {
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() != QEvent::KeyPress)
+            return QObject::eventFilter(watched, event);
+        switch (static_cast<QKeyEvent *>(event)->key()) {
+        case Qt::Key_Down:
+            m_step(1);
+            return true;
+        case Qt::Key_Up:
+            m_step(-1);
+            return true;
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+            m_enter();
+            return true;
+        case Qt::Key_Escape:
+            if (!m_field->text().isEmpty()) {
+                m_field->clear();
+                return true;
+            }
+            break;
+        default:
+            break;
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QLineEdit *m_field;
+    std::function<void(int)> m_step;
+    std::function<void()> m_enter;
+};
+} // namespace
+
+SettingsDialog::SettingsDialog(const QList<QAction *> &commands, QWidget *parent)
     : QDialog(parent)
 {
+    // The commands by name, which is how people look for them.
+    QList<QAction *> actions = commands;
+    std::stable_sort(actions.begin(), actions.end(), [](const QAction *a, const QAction *b) {
+        return QString(a->text()).remove('&').localeAwareCompare(QString(b->text()).remove('&')) < 0;
+    });
     setWindowTitle(tr("Preferences"));
-    resize(520, 480);
+    resize(760, 540);
     const QSettings settings;
 
-    auto *general = new QWidget;
-    auto *form = new QFormLayout(general);
+    // Categories on the left, one page each on the right, one search over all of them.
+    auto *search = new QLineEdit;
+    search->setObjectName(QStringLiteral("preferencesSearch"));
+    search->setPlaceholderText(tr("Search settings and keys"));
+    search->setAccessibleName(tr("Search settings and keys"));
+    search->setClearButtonEnabled(true);
+    auto *categories = new QListWidget;
+    categories->setObjectName(QStringLiteral("categories"));
+    categories->setAccessibleName(tr("Categories"));
+    categories->setFixedWidth(176);
+    categories->setFrameShape(QFrame::NoFrame);
+    categories->setStyleSheet(QStringLiteral("QListWidget { background: transparent; }"
+                                             "QListWidget::item { padding: 6px 8px; border-radius: 6px; }"
+                                             "QListWidget::item:selected { background: palette(highlight);"
+                                             " color: palette(highlighted-text); }"));
+    auto *pages = new QStackedWidget;
+    auto *nothing = new QLabel(tr("No setting or key matches."));
+    nothing->setAlignment(Qt::AlignCenter);
+    nothing->setObjectName(QStringLiteral("noMatch"));
 
-    auto *theme = new QComboBox;
-    theme->addItems({tr("Follow system"), tr("Light"), tr("Dark")});
-    theme->setCurrentIndex(settings.value("view/theme", 0).toInt());
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-    form->addRow(tr("Theme"), theme);
-#endif
-
-    auto *background = new QComboBox;
-    background->addItems({tr("Theme"), tr("Light"), tr("Dark"), tr("Checkerboard"), tr("Custom")});
-    background->setCurrentIndex(settings.value("view/background", 0).toInt());
-    auto *color = new QPushButton(tr("Choose…"));
-    color->setProperty("color", settings.value("view/backgroundColor", QStringLiteral("#404040")));
-    connect(color, &QPushButton::clicked, this, [this, color, background] {
-        const QColor chosen =
-            QColorDialog::getColor(QColor(color->property("color").toString()), this);
-        if (chosen.isValid()) {
-            color->setProperty("color", chosen.name());
-            background->setCurrentIndex(4);
+    // Each row remembers its words, so the search can show only the rows that match.
+    struct Row
+    {
+        QFormLayout *form;
+        QList<int> rows;
+        QString words;
+    };
+    QList<Row> rows;
+    QList<QFormLayout *> forms;
+    auto page = [&](const QString &title) {
+        auto *content = new QWidget;
+        auto *column = new QVBoxLayout(content);
+        column->setContentsMargins(20, 12, 20, 12);
+        auto *heading = new QLabel(title);
+        QFont font = heading->font();
+        font.setPointSizeF(font.pointSizeF() * 1.35);
+        font.setWeight(QFont::DemiBold);
+        heading->setFont(font);
+        column->addWidget(heading);
+        column->addSpacing(8);
+        auto *form = new QFormLayout;
+        form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        form->setRowWrapPolicy(QFormLayout::DontWrapRows);
+        form->setVerticalSpacing(10);
+        column->addLayout(form);
+        column->addStretch();
+        auto *scroll = new QScrollArea;
+        scroll->setWidget(content);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        pages->addWidget(scroll);
+        new QListWidgetItem(title, categories);
+        forms << form;
+        return form;
+    };
+    // A row, with a line of explanation under it when the name alone does not say enough.
+    auto add = [&](QFormLayout *form, const QString &label, QWidget *field, const QString &hint = QString()) {
+        Row row{form, {}, label};
+        if (auto *box = qobject_cast<QCheckBox *>(field)) {
+            form->addRow(box);
+            row.words += QLatin1Char(' ') + box->text();
+        } else {
+            form->addRow(label, field);
         }
-    });
-    form->addRow(tr("Background"), background);
-    form->addRow(tr("Custom color"), color);
-
-    auto spin = [&](const QString &label, const QString &key, int fallback, int low, int high,
-                    const QString &suffix) {
+        row.rows << form->rowCount() - 1;
+        if (!hint.isEmpty()) {
+            auto *note = new QLabel(hint);
+            note->setWordWrap(true);
+            note->setMinimumWidth(340); // wraps as a paragraph, not word by word
+            note->setObjectName(QStringLiteral("hint"));
+            QPalette quiet = note->palette();
+            QColor text = quiet.color(QPalette::WindowText);
+            text.setAlpha(150);
+            quiet.setColor(QPalette::WindowText, text);
+            note->setPalette(quiet);
+            QFont small = note->font();
+            small.setPointSizeF(small.pointSizeF() * 0.9);
+            note->setFont(small);
+            if (qobject_cast<QCheckBox *>(field)) {
+                note->setContentsMargins(22, 0, 0, 0); // under the box's text
+                form->addRow(note);
+            } else {
+                form->addRow(QString(), note);
+            }
+            row.rows << form->rowCount() - 1;
+            row.words += QLatin1Char(' ') + hint;
+        }
+        rows << row;
+    };
+    auto spin = [&](QFormLayout *form, const QString &label, const QString &key, int fallback, int low,
+                    int high, const QString &suffix, const QString &hint = QString()) {
         auto *box = new QSpinBox;
         box->setRange(low, high);
         box->setSuffix(suffix);
         box->setValue(settings.value(key, fallback).toInt());
         box->setObjectName(key);
-        form->addRow(label, box);
+        add(form, label, box, hint);
         return box;
     };
-    const QList<QSpinBox *> spins{
-        spin(tr("Slideshow interval"), "slideshow/interval", 5, 1, 3600, tr(" s")),
-        spin(tr("Image cache"), "cache/images", 192, 0, 4096, tr(" MB")),
-        spin(tr("Border around the image"), "view/border", 0, 0, 12, tr(" px")),
-        spin(tr("Similar-image tolerance"), "tools/similarity", 6, 0, 20, QString())};
-    spins.at(3)->setToolTip(tr("How many of the 64 comparison bits may differ. Higher finds "
-                               "more, and less alike, images."));
-
-    auto *accent = new QPushButton(tr("Choose…"));
-    accent->setProperty("color", settings.value("view/accent").toString());
-    connect(accent, &QPushButton::clicked, this, [this, accent] {
-        const QColor chosen = QColorDialog::getColor(QColor(accent->property("color").toString()), this);
-        if (chosen.isValid())
-            accent->setProperty("color", chosen.name());
-    });
-    auto *accentReset = new QPushButton(tr("System"));
-    connect(accentReset, &QPushButton::clicked, this, [accent] { accent->setProperty("color", QString()); });
-    auto *accentRow = new QHBoxLayout;
-    accentRow->addWidget(accent);
-    accentRow->addWidget(accentReset);
-    form->addRow(tr("Accent color"), accentRow);
-
-    auto *editor = new QLineEdit(settings.value("external/editor").toString());
-    editor->setPlaceholderText(tr("Program to open the image with (Tools menu)"));
-    form->addRow(tr("External editor"), editor);
-
-    auto check = [&](const QString &label, const QString &key, bool fallback) {
+    auto check = [&](QFormLayout *form, const QString &label, const QString &key, bool fallback,
+                     const QString &hint = QString()) {
         auto *box = new QCheckBox(label);
         box->setChecked(settings.value(key, fallback).toBool());
         box->setObjectName(key);
-        form->addRow(box);
+        add(form, QString(), box, hint);
         return box;
     };
-    const QList<QCheckBox *> checks{
-        check(tr("Trackpad scrolling moves the image (Ctrl/Cmd + scroll zooms)"), "view/scrollPans",
-              false),
-        check(tr("Show scroll bars when the image is larger than the window"), "view/scrollBars",
-              true),
-        check(tr("Animate zooming"), "view/animatedZoom", false),
-        check(tr("Remember the zoom level between runs"), "view/rememberZoom", false),
-        check(tr("Fade between slideshow images"), "slideshow/fade", false),
-        check(tr("Low memory mode (small cache, no preloading)"), "memory/low", false),
-        check(tr("Power saving mode (no animations, pause when in the background)"), "memory/power",
-              false),
-        check(tr("Preload neighboring images"), "cache/preload", true),
-        check(tr("Loop slideshow"), "slideshow/loop", true),
-        check(tr("Random slideshow order"), "slideshow/random", false),
-        check(tr("Full screen slideshow"), "slideshow/fullScreen", true),
-        check(tr("Show file name during slideshow"), "slideshow/name", false),
-        check(tr("Confirm before moving to trash"), "confirm/trash", false),
-        check(tr("Reopen the last image on start"), "session/reopen", false),
-        check(tr("Restore windows and tabs on start (as they were at the last change)"),
-              "session/restoreTabs", false),
-        check(tr("Open new files in the running window"), "session/singleInstance", false)};
+    auto colorButton = [this](const QString &value) {
+        auto *button = new QPushButton;
+        button->setProperty("color", value);
+        auto show = [button] {
+            const QColor color(button->property("color").toString());
+            if (color.isValid()) {
+                QPixmap chip(14, 14);
+                chip.fill(Qt::transparent);
+                QPainter painter(&chip);
+                painter.setRenderHint(QPainter::Antialiasing);
+                painter.setPen(QColor(128, 128, 128, 160));
+                painter.setBrush(color);
+                painter.drawRoundedRect(QRectF(0.5, 0.5, 13, 13), 3, 3);
+                button->setIcon(QIcon(chip));
+            } else {
+                button->setIcon(QIcon());
+            }
+            button->setText(color.isValid() ? color.name() : tr("Choose…"));
+        };
+        show();
+        connect(button, &QPushButton::clicked, this, [this, button, show] {
+            const QColor chosen = QColorDialog::getColor(QColor(button->property("color").toString()), this);
+            if (chosen.isValid()) {
+                button->setProperty("color", chosen.name());
+                show();
+            }
+        });
+        return std::make_pair(button, std::function<void()>(show));
+    };
 
+    QList<QSpinBox *> spins;
+    QList<QCheckBox *> checks;
+
+    // Appearance
+    QFormLayout *appearance = page(tr("Appearance"));
+    auto *theme = new QComboBox;
+    theme->addItems({tr("Follow system"), tr("Light"), tr("Dark")});
+    theme->setCurrentIndex(settings.value("view/theme", 0).toInt());
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    add(appearance, tr("Theme"), theme);
+#else
+    theme->hide();
+#endif
+    const auto accentChoice = colorButton(settings.value("view/accent").toString());
+    QPushButton *accent = accentChoice.first;
+    const std::function<void()> showAccent = accentChoice.second;
+    accent->setAccessibleName(tr("Accent color"));
+    auto *accentReset = new QPushButton(tr("Use System"));
+    accentReset->setAccessibleName(tr("Use the system accent color"));
+    connect(accentReset, &QPushButton::clicked, this, [accent, showAccent] {
+        accent->setProperty("color", QString());
+        showAccent();
+    });
+    auto *accentRow = new QWidget;
+    auto *accentLayout = new QHBoxLayout(accentRow);
+    accentLayout->setContentsMargins(0, 0, 0, 0);
+    accentLayout->addWidget(accent);
+    accentLayout->addWidget(accentReset);
+    add(appearance, tr("Accent color"), accentRow);
+    auto *background = new QComboBox;
+    background->addItems({tr("Theme"), tr("Light"), tr("Dark"), tr("Checkerboard"), tr("Custom")});
+    background->setCurrentIndex(settings.value("view/background", 0).toInt());
+    add(appearance, tr("Background"), background);
+    QPushButton *color = colorButton(settings.value("view/backgroundColor", QStringLiteral("#404040")).toString()).first;
+    color->setAccessibleName(tr("Custom background color"));
+    connect(color, &QPushButton::clicked, background, [background] { background->setCurrentIndex(4); });
+    add(appearance, tr("Custom color"), color, tr("Used when the background is Custom."));
+    spins << spin(appearance, tr("Border around the image"), "view/border", 0, 0, 12, tr(" px"));
+
+    // Viewing
+    QFormLayout *viewing = page(tr("Viewing"));
+    checks << check(viewing, tr("Trackpad scrolling moves the image"), "view/scrollPans", false,
+                    tr("Zoom with Ctrl or ⌘ and scroll, or by pinching."))
+           << check(viewing, tr("Show scroll bars when the image is larger than the window"), "view/scrollBars", false)
+           << check(viewing, tr("Fade from one image to the next"), "view/fade", true,
+                    tr("A short fade while browsing. Off in power saving and low memory modes."))
+           << check(viewing, tr("Animate zooming"), "view/animatedZoom", false)
+           << check(viewing, tr("Remember the zoom level between runs"), "view/rememberZoom", false);
+
+    // Slideshow
+    QFormLayout *slideshow = page(tr("Slideshow"));
+    spins << spin(slideshow, tr("Interval"), "slideshow/interval", 5, 1, 3600, tr(" s"));
+    checks << check(slideshow, tr("Full screen"), "slideshow/fullScreen", true)
+           << check(slideshow, tr("Loop at the end"), "slideshow/loop", true)
+           << check(slideshow, tr("Random order"), "slideshow/random", false)
+           << check(slideshow, tr("Fade between images"), "slideshow/fade", false)
+           << check(slideshow, tr("Show the file name"), "slideshow/name", false);
+
+    // Files
+    QFormLayout *files = page(tr("Files"));
+    checks << check(files, tr("Confirm before moving to the trash"), "confirm/trash", false,
+                    tr("Ctrl+Z puts a trashed file back either way."));
+    auto *editor = new QLineEdit(settings.value("external/editor").toString());
+    editor->setPlaceholderText(tr("Program name or path"));
+    editor->setMinimumWidth(260);
+    add(files, tr("External editor"), editor, tr("Used by Edit with External Program."));
+
+    // Startup
+    QFormLayout *startup = page(tr("Startup"));
+    checks << check(startup, tr("Reopen the last image"), "session/reopen", false)
+           << check(startup, tr("Restore windows and tabs"), "session/restoreTabs", false,
+                    tr("As they were at the last change."))
+           << check(startup, tr("Open new files in the running window"), "session/singleInstance", false,
+                    tr("Instead of a new window for each file opened from outside."));
+
+    // Performance
+    QFormLayout *performance = page(tr("Performance"));
+    spins << spin(performance, tr("Image cache"), "cache/images", 192, 0, 4096, tr(" MB"),
+                  tr("Decoded images kept for going back and forth."));
+    checks << check(performance, tr("Preload neighboring images"), "cache/preload", true)
+           << check(performance, tr("Low memory mode"), "memory/low", false, tr("A small cache and no preloading."))
+           << check(performance, tr("Power saving mode"), "memory/power", false,
+                    tr("No animations, and a pause while the window is in the background."));
+
+    // Tools
+    QFormLayout *toolsPage = page(tr("Tools"));
+    spins << spin(toolsPage, tr("Similar-image tolerance"), "tools/similarity", 6, 0, 20, QString(),
+                  tr("How many of the 64 comparison bits may differ. Higher finds more, and less alike, images."));
+
+    // Keyboard: every command with its keys; search finds by name or by key.
+    QFormLayout *keyboard = page(tr("Keyboard"));
     auto *table = new QTableWidget(actions.size(), 2);
+    table->setObjectName(QStringLiteral("shortcutTable"));
     table->setAccessibleName(tr("Keyboard shortcuts"));
-    table->setHorizontalHeaderLabels({tr("Action"), tr("Shortcut")});
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->setHorizontalHeaderLabels({tr("Command"), tr("Keys")});
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Fixed);
+    table->setColumnWidth(1, 200);
     table->verticalHeader()->hide();
+    table->setShowGrid(false);
+    table->setSelectionMode(QAbstractItemView::NoSelection);
+    table->setMinimumHeight(340);
     QList<QKeySequenceEdit *> edits;
     for (int row = 0; row < actions.size(); ++row) {
         QString name = actions[row]->text();
@@ -168,19 +369,136 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &actions, QWidget *parent)
         table->setItem(row, 0, item);
         auto *edit = new QKeySequenceEdit(actions[row]->shortcut());
         edit->setAccessibleName(tr("Shortcut for %1").arg(name));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 4, 0)
+        edit->setClearButtonEnabled(true);
+#endif
         table->setCellWidget(row, 1, edit);
         edits << edit;
     }
+    auto *conflictNote = new QLabel;
+    conflictNote->setObjectName(QStringLiteral("conflict"));
+    conflictNote->setWordWrap(true);
+    QPalette warn = conflictNote->palette();
+    warn.setColor(QPalette::WindowText, QColor(220, 70, 60));
+    conflictNote->setPalette(warn);
+    auto *resetKeys = new QPushButton(tr("Reset All Keys"));
+    resetKeys->setObjectName(QStringLiteral("resetKeys"));
+    keyboard->addRow(table);
+    keyboard->addRow(conflictNote);
+    keyboard->addRow(resetKeys);
+    const int keyboardPage = forms.size() - 1;
 
-    auto *tabs = new QTabWidget;
-    tabs->addTab(general, tr("General"));
-    tabs->addTab(table, tr("Shortcuts"));
+    // What the keys would be if accepted now: an untouched action keeps all its defaults.
+    auto chosenKeys = [=] {
+        QList<QPair<QString, QList<QKeySequence>>> chosen;
+        for (int row = 0; row < actions.size(); ++row) {
+            const bool changed = edits[row]->keySequence() != actions[row]->shortcut();
+            chosen.append({table->item(row, 0)->text(),
+                           changed ? QList<QKeySequence>{edits[row]->keySequence()} : actions[row]->shortcuts()});
+        }
+        return chosen;
+    };
+    auto checkKeys = [=] {
+        conflictNote->setText(conflict(chosenKeys()));
+        conflictNote->setVisible(!conflictNote->text().isEmpty());
+    };
+    for (QKeySequenceEdit *edit : std::as_const(edits)) {
+        connect(edit, &QKeySequenceEdit::keySequenceChanged, this, checkKeys);
+        // Changed keys stand out.
+        const int row = int(edits.indexOf(edit));
+        connect(edit, &QKeySequenceEdit::keySequenceChanged, this, [=](const QKeySequence &keys) {
+            QFont font = table->item(row, 0)->font();
+            font.setBold(keys != actions[row]->shortcut());
+            table->item(row, 0)->setFont(font);
+        });
+    }
+    connect(resetKeys, &QPushButton::clicked, this, [=] {
+        for (int row = 0; row < actions.size(); ++row) {
+            const auto defaults = actions[row]->property("defaults").value<QList<QKeySequence>>();
+            edits[row]->setKeySequence(defaults.isEmpty() ? QKeySequence() : defaults.first());
+        }
+    });
+    checkKeys();
+
+    // The search: rows that match stay, categories with nothing left go.
+    auto filter = [=](const QString &text) {
+        const QString wanted = text.trimmed();
+        QList<bool> found(forms.size(), wanted.isEmpty());
+        for (const Row &row : rows) {
+            const bool match = wanted.isEmpty() || row.words.contains(wanted, Qt::CaseInsensitive);
+            for (int index : row.rows)
+                row.form->setRowVisible(index, match);
+            found[forms.indexOf(row.form)] = found[forms.indexOf(row.form)] || match;
+        }
+        for (int row = 0; row < actions.size(); ++row) {
+            const bool match = wanted.isEmpty() || table->item(row, 0)->text().contains(wanted, Qt::CaseInsensitive)
+                               || edits[row]->keySequence().toString(QKeySequence::NativeText).contains(wanted, Qt::CaseInsensitive);
+            table->setRowHidden(row, !match);
+            found[keyboardPage] = found[keyboardPage] || match;
+        }
+        for (int page = 0; page < forms.size(); ++page)
+            categories->item(page)->setHidden(!found[page]);
+        const bool any = found.contains(true);
+        nothing->setVisible(!any);
+        pages->setVisible(any);
+        if (any && categories->currentItem() && categories->currentItem()->isHidden())
+            categories->setCurrentRow(int(found.indexOf(true)));
+    };
+    connect(search, &QLineEdit::textChanged, this, filter);
+    connect(categories, &QListWidget::currentRowChanged, this, [pages](int row) {
+        if (row >= 0) {
+            pages->setCurrentIndex(row);
+            QSettings().setValue("ui/preferencesPage", row);
+        }
+    });
+    categories->setCurrentRow(qBound(0, settings.value("ui/preferencesPage", 0).toInt(), int(forms.size()) - 1));
+
+    // Keys: typing searches, ↑ ↓ choose the category, Enter goes into it, Esc clears first.
+    // Ctrl+Tab and Ctrl+Shift+Tab move between categories from anywhere.
+    auto step = [categories](int direction) {
+        int row = categories->currentRow();
+        for (int tries = 0; tries < categories->count(); ++tries) {
+            row = (row + direction + categories->count()) % categories->count();
+            if (!categories->item(row)->isHidden()) {
+                categories->setCurrentRow(row);
+                return;
+            }
+        }
+    };
+    for (const auto &[keys, direction] : {std::pair{QKeySequence(Qt::CTRL | Qt::Key_Tab), 1},
+                                          std::pair{QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Backtab), -1}}) {
+        auto *shortcut = new QShortcut(keys, this);
+        connect(shortcut, &QShortcut::activated, this, [step, direction = direction] { step(direction); });
+    }
+    auto *searchKeys = new SearchKeys(search, step, [pages] {
+        // Into the page: its first control that is shown.
+        if (QWidget *page = pages->currentWidget()) {
+            for (QWidget *child : page->findChildren<QWidget *>()) {
+                if (child->isVisible() && child->focusPolicy() & Qt::TabFocus
+                    && !qobject_cast<QScrollArea *>(child) && !qobject_cast<QScrollBar *>(child)) {
+                    child->setFocus(Qt::TabFocusReason);
+                    return;
+                }
+            }
+        }
+    });
+    search->installEventFilter(searchKeys);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel
                                          | QDialogButtonBox::RestoreDefaults);
+    auto *side = new QVBoxLayout;
+    side->addWidget(search);
+    side->addWidget(categories);
+    auto *body = new QHBoxLayout;
+    body->addLayout(side);
+    body->addWidget(pages, 1);
+    body->addWidget(nothing, 1);
+    nothing->hide();
     auto *layout = new QVBoxLayout(this);
-    layout->addWidget(tabs);
+    layout->addLayout(body, 1);
     layout->addWidget(buttons);
+    setTabOrder(search, categories);
+    search->setFocus();
 
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, this, [this] {
@@ -194,16 +512,9 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &actions, QWidget *parent)
         accept();
     });
     connect(buttons, &QDialogButtonBox::accepted, this, [=] {
-        // An untouched action keeps all of its default keys.
-        QList<QPair<QString, QList<QKeySequence>>> chosen;
-        for (int row = 0; row < actions.size(); ++row) {
-            const bool changed = edits[row]->keySequence() != actions[row]->shortcut();
-            chosen.append({table->item(row, 0)->text(),
-                           changed ? QList<QKeySequence>{edits[row]->keySequence()}
-                                   : actions[row]->shortcuts()});
-        }
-        const QString problem = conflict(chosen);
+        const QString problem = conflict(chosenKeys());
         if (!problem.isEmpty()) {
+            categories->setCurrentRow(keyboardPage);
             QMessageBox::warning(this, windowTitle(), problem);
             return;
         }

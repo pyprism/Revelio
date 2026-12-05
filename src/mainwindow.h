@@ -3,24 +3,35 @@
 
 #pragma once
 
+#include "commandline.h"
 #include "imagefilter.h"
 #include "imageloader.h"
 #include "imageview.h"
 #include "playlist.h"
 
+#include <QCache>
 #include <QDateTime>
+#include <QPixmap>
 #include <QMainWindow>
 #include <QThreadPool>
 #include <QTimer>
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <QPointer>
 #include <QUrl>
 #include <memory>
 
+class BusyLine;
+class CommandPalette;
+class DropZone;
+class ControlBar;
 class HistogramWidget;
+class ShortcutSheet;
+class StartScreen;
+class Toast;
 class QAction;
 class QDockWidget;
 class QFileSystemWatcher;
@@ -33,6 +44,7 @@ class QTemporaryDir;
 class QListWidget;
 class QMenu;
 class QTreeWidget;
+class QTreeWidgetItem;
 
 class MainWindow : public QMainWindow
 {
@@ -43,18 +55,25 @@ public:
     // The window that files from outside (another instance, "Open With")
     // belong to: the last one used that is still visible.
     static MainWindow *target();
-    static void openExternally(const QStringList &paths);
+    static void openFromOutside(const CommandLine::Request &request);
+    static void openExternally(const QStringList &paths); // files, folders and web addresses
     ~MainWindow() override;
 
     // A single file browses its folder; several files browse only themselves.
     void open(const QStringList &paths);
-    void startSlideshow(int intervalSeconds = 0);
+    // What was asked for on the command line or from outside: its options, then the
+    // image from standard input, the files given together, and each folder in a tab.
+    void openRequest(const CommandLine::Request &request);
+    void startSlideshow(std::chrono::milliseconds interval = {}); // zero: the saved interval
     void stopSlideshow();
     // Command-line options apply to one run, so they are not remembered.
     void setRecursive(bool recursive, bool remember = true);
     void setSort(SortKey key, bool remember = true);
+    void setDescending(bool descending, bool remember = true);
     void setZoomPercent(double percent);
     void fitForThisRun(); // fit to the window, leaving the saved view setting alone
+    // How every image of this run is shown (zoomPercent > 0: that zoom), not saved.
+    void setViewForThisRun(ImageView::Fit fit, double zoomPercent = 0.0);
     void setPreload(bool preload) { m_preload = preload; }
     void enterFullScreen();
     // A set of images that is not a folder, for example favorites.
@@ -74,6 +93,10 @@ public:
     // unless the user agrees (askFirst). The file is kept in a temporary folder.
     void openUrl(const QUrl &url, bool askFirst = true);
     static QList<MainWindow *> openWindows();
+    // A short message on the image, seen in full screen too. `milliseconds` 0: the usual
+    // moment; longer for messages that describe something still going on.
+    void notify(const QString &text, int milliseconds = 0);
+    void clearNotice(); // the work a message described is done
     // One step of "Undo" for a file operation.
     struct UndoStep
     {
@@ -85,6 +108,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
+    void dragLeaveEvent(QDragLeaveEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void changeEvent(QEvent *event) override;
@@ -113,6 +137,25 @@ private:
     static void scheduleSessionSave(bool cancel = false);
     void restoreTabs(const QJsonObject &window);
     void downloadFinished(QNetworkReply *reply, const QUrl &url);
+    // The interface around the image: controls, messages, start screen, palette.
+    void createChrome();
+    void arrangeMenus(); // the menu bar, grouped by what each command is about
+    void createPanelChrome(); // panel headers, File List thumbnails
+    void updateChrome();
+    void openShortcutSheet();
+    void focusPane(int step); // F6: the image, then each open panel, then the tabs
+    void escape();            // Esc closes the topmost thing
+    // The Information panel: its sections, the search over them, a row's action.
+    void fillInformation(const MetadataRows &rows);
+    void filterInformation(const QString &text);
+    void activateProperty(QTreeWidgetItem *item);
+    // File List thumbnails, made for the rows in sight.
+    void requestThumbnails();
+    // The pixel under the pointer: shown in the info line, copied in the format asked
+    // (-1: C, the next format when pressed again soon at the same pixel).
+    void showPixel(const QPoint &at, const QColor &color, const QString &name);
+    void copyPixel(int format);
+    void installCommandLineTool();
     void createViewExtras(QMenu *view, QMenu *animation);
     void createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu *go, QMenu *favorites,
                             QMenu *tools);
@@ -141,7 +184,7 @@ private:
     void copyFileToClipboard();
     void saveAllFrames();
     void frameContactSheet();
-    void applySettings();
+    Q_INVOKABLE void applySettings(); // invokable: tests apply settings as Preferences does
 
     void scan(const QString &directory, const QString &current);
     void rescan();
@@ -215,6 +258,12 @@ private:
     bool m_loadingFull = false;
     bool m_preload = true;
     bool m_fitForThisRun = false; // until a fit mode is chosen by hand
+    // A slideshow asked for before the images are known; it starts once they are.
+    std::optional<std::chrono::milliseconds> m_slideshowWhenReady;
+    void startSlideshowWhenReady();
+    // Finder sends one "open" event per file; those arriving together open together.
+    QStringList m_openedFromOutside;
+    QTimer m_openFromOutsideTimer;
     QFileSystemWatcher *m_watcher;
     QTimer m_rescanTimer;
 
@@ -242,9 +291,33 @@ private:
     std::unique_ptr<QTemporaryDir> m_downloads;
     bool m_lowMemory = false;
     bool m_powerSaving = false;
+    // A short cross-fade from one image to the next, unless saving power or memory.
+    bool browsingFade() const;
 
     QList<QAction *> m_commands; // configurable shortcuts
     QList<QAction *> m_sortActions;
     QAction *m_recursiveAction = nullptr;
+    QAction *m_descendingAction = nullptr;
+    ControlBar *m_controls = nullptr;
+    Toast *m_toast = nullptr;
+    StartScreen *m_start = nullptr;
+    CommandPalette *m_palette = nullptr;
+    ShortcutSheet *m_sheet = nullptr;
+    QLabel *m_fileInfo = nullptr;
+    BusyLine *m_busy = nullptr;
+    DropZone *m_dropZone = nullptr;
+    QWidget *m_pixelReadout = nullptr; // swatch and m_pixel
+    QLabel *m_swatch = nullptr;
+    QPoint m_pixelAt;
+    QColor m_pixelColor;
+    QString m_pixelPath;
+    int m_pixelFormat = 0;
+    qint64 m_pixelCopiedAt = 0;
+    // File List thumbnails: made on a thread of their own, kept for the session.
+    QThreadPool m_thumbPool;
+    QCache<QString, QPixmap> m_thumbs{4000};
+    QSet<QString> m_thumbsPending;
+    QTimer m_thumbTimer;
+    void setFileListGrid(bool grid);
     QAction *m_shuffle = nullptr;
 };

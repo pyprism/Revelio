@@ -28,6 +28,7 @@
 #include <QTest>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 
 #ifdef Q_OS_WIN
 #define WIN32_LEAN_AND_MEAN
@@ -206,7 +207,7 @@ private slots:
         bool shown = false;
         const auto labels = m_window->statusBar()->findChildren<QLabel *>();
         for (QLabel *label : labels)
-            shown |= label->text().startsWith("x 10  y 20   R 255 G 0 B 0 A 255   #ff0000");
+            shown |= label->text().startsWith("x 10, y 20   #ff0000   rgb(255, 0, 0)");
         QVERIFY(shown);
         trigger("copyColor");
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("#ff0000"));
@@ -255,9 +256,9 @@ private slots:
     void showsHiddenFilesAndRecent()
     {
         openFolder();
-        triggerText("Show Hidden Files");
+        triggerText("Show &Hidden Files");
         QTRY_VERIFY(status().contains("of 4"));
-        triggerText("Show Hidden Files");
+        triggerText("Show &Hidden Files");
         QTRY_VERIFY(status().contains("of 3"));
         QCOMPARE(QSettings().value("recent").toStringList().first(), m_dir.path());
     }
@@ -283,7 +284,7 @@ private slots:
         QCOMPARE(name(), QStringLiteral("a.png"));
         QTest::mouseDClick(view(), Qt::LeftButton);
         QTRY_VERIFY(m_window->isFullScreen());
-        QVERIFY(!m_window->findChild<QToolBar *>()->isVisible());
+        QVERIFY(!m_window->statusBar()->isVisible());
         trigger("escape");
         QTRY_VERIFY(!m_window->isFullScreen());
     }
@@ -370,12 +371,13 @@ private slots:
         });
         trigger("newFolder");
         QVERIFY(QFileInfo(dir.filePath("made")).isDir());
-        answer<QInputDialog>([](QInputDialog *dialog) {
-            dialog->setTextValue("Copy File Name");
-            dialog->accept();
-        });
+        // The command palette: type part of the name, Enter runs it.
         trigger("commands");
-        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("x.png"));
+        auto *field = m_window->findChild<QLineEdit *>(QStringLiteral("paletteField"));
+        QVERIFY(field && field->isVisible());
+        QTest::keyClicks(field, "copy file name");
+        QTest::keyClick(field, Qt::Key_Return);
+        QTRY_COMPARE(QApplication::clipboard()->text(), QStringLiteral("x.png"));
     }
 
     void readsGpsPositionAndHasTooltips()
@@ -387,9 +389,10 @@ private slots:
         QVERIFY(qAbs(position->second - 90.4) < 0.001);
 #endif
         QVERIFY(!gpsPosition(m_dir.filePath("a.png")).has_value());
-        const auto actions = m_window->findChild<QToolBar *>()->actions();
-        for (QAction *action : actions)
-            QVERIFY(!action->toolTip().isEmpty() && !action->toolTip().contains('&'));
+        const auto buttons = m_window->findChild<QWidget *>(QStringLiteral("controls"))->findChildren<QToolButton *>();
+        QVERIFY(!buttons.isEmpty());
+        for (QToolButton *button : buttons)
+            QVERIFY2(!button->toolTip().isEmpty() && !button->toolTip().contains('&'), qPrintable(button->objectName()));
     }
 
     void zoomsByPinchAndWheel()
@@ -417,14 +420,21 @@ private slots:
     void searchesMetadata()
     {
         openFolder();
-        auto *tree = m_window->findChild<QTreeWidget *>();
-        QTRY_VERIFY(tree->topLevelItemCount() > 3);
-        m_window->findChild<QLineEdit *>()->setText("Dimensions");
+        auto *panel = m_window->findChild<QDockWidget *>(QStringLiteral("metadata"));
+        auto *tree = panel->findChild<QTreeWidget *>();
+        // Rows grouped in sections: File first.
+        QTRY_VERIFY(tree->topLevelItemCount() >= 2);
+        QCOMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("File"));
+        auto *name = tree->topLevelItem(0)->child(0);
+        panel->findChild<QLineEdit *>()->setText("Dimensions");
         int visible = 0;
-        for (int i = 0; i < tree->topLevelItemCount(); ++i)
-            visible += !tree->topLevelItem(i)->isHidden();
+        for (int s = 0; s < tree->topLevelItemCount(); ++s) {
+            for (int i = 0; i < tree->topLevelItem(s)->childCount(); ++i)
+                visible += !tree->topLevelItem(s)->child(i)->isHidden();
+        }
         QCOMPARE(visible, 1);
-        emit tree->itemDoubleClicked(tree->topLevelItem(0), 1);
+        QVERIFY(tree->topLevelItem(0)->isHidden()); // a section with nothing found goes
+        emit tree->itemDoubleClicked(name, 1);
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("a.png"));
     }
 
@@ -435,7 +445,7 @@ private slots:
         openFolder();
         trigger("last");
         QTRY_VERIFY(view()->hasImage());
-        m_window->startSlideshow(1);
+        m_window->startSlideshow(std::chrono::seconds(1));
         QVERIFY(view()->property("slideshow").toBool());
         QTRY_VERIFY_WITH_TIMEOUT(!view()->property("slideshow").toBool(), 3000);
         QCOMPARE(name(), QStringLiteral("c.png"));

@@ -1,0 +1,88 @@
+.\" SPDX-License-Identifier: GPL-2.0-or-later
+.\" Keep in step with src/commandline.cpp; a test checks that every option is here.
+.TH REVELIO 1 "December 2026" "Revelio" "User Commands"
+.SH NAME
+revelio \- lightweight image viewer
+.SH SYNOPSIS
+.B revelio
+[\fIoptions\fR] [\fIfile\fR | \fIfolder\fR | \fIweb address\fR | \fB\-\fR]...
+.SH DESCRIPTION
+Revelio shows images, folders of images and images from the web.
+A single file browses the rest of its folder; several files show only themselves, in
+the order given; several folders open in a tab each.
+A single \fB\-\fR reads one image from standard input.
+A web address (http or https) is downloaded after confirmation; one is opened at a time.
+.PP
+Options apply to this run only; saved preferences do not change.
+With \(lqOpen new files in the running window\(rq turned on in the preferences, files
+and options go to the window that is already open.
+.SH OPTIONS
+.TP
+.BR \-f ", " \-\-fullscreen
+Start in full screen.
+.TP
+.BR \-z ", " \-\-zoom " \fIlevel\fR"
+Show every image at a percentage from 1 to 6400 (\fB150\fR or \fB150%\fR), or fitted:
+\fBfit\fR, \fBwidth\fR or \fBheight\fR.
+.TP
+.BR \-s ", " \-\-slideshow
+Start a slideshow.
+.TP
+.BR \-t ", " \-\-interval " \fIseconds\fR"
+Seconds per image, from 0.2 to 3600; starts a slideshow.
+.TP
+.B \-\-shuffle
+Start a slideshow in random order.
+.TP
+.BR \-r ", " \-\-recursive
+Include subfolders.
+.TP
+.BR \-\-sort " \fIfield\fR"
+Sort by \fBname\fR, \fBmodified\fR, \fBcreated\fR, \fBcaptured\fR (the date the photo
+was taken), \fBsize\fR, \fBdimensions\fR or \fBtype\fR.
+.TP
+.B \-\-descending
+Sort from last to first.
+.TP
+.BR \-n ", " \-\-new-window
+Open a new window even if Revelio is running.
+.TP
+.B \-\-portable
+Keep settings in a \fIrevelio-data\fR folder next to the program.
+.TP
+.B \-\-no-preload
+Do not preload neighboring images.
+.TP
+.BR \-h ", " \-\-help
+Show the options and examples.
+.TP
+.BR \-v ", " \-\-version
+Show the version, the Qt version and the image decoders of this build.
+.TP
+.B \-\-list-formats
+List the file types this build can read, one per line.
+.SH EXIT STATUS
+.TP
+.B 0
+The images were opened, or handed to the running window.
+.TP
+.B 1
+Nothing could be opened.
+.TP
+.B 2
+A mistake in the options.
+.SH EXAMPLES
+.TP
+.B revelio ~/Pictures
+Browse a folder.
+.TP
+.B revelio \-r \-t 3 ~/Pictures
+Slideshow of a folder and its subfolders, three seconds per image.
+.TP
+.B revelio \-z fit *.jpg
+Only these files, fitted to the window.
+.TP
+.B curl \-s https://example.com/a.png | revelio \-
+An image from another program.
+.SH SEE ALSO
+https://github.com/pyprism/Revelio

@@ -1,0 +1,20 @@
+#compdef revelio
+# SPDX-License-Identifier: GPL-2.0-or-later
+# zsh completion for revelio. Keep in step with src/commandline.cpp; a test checks it.
+
+_arguments -s -S \
+  '(-f --fullscreen)'{-f,--fullscreen}'[start in full screen]' \
+  '(-z --zoom)'{-z+,--zoom=}'[zoom of every image]:level:(fit width height 50 100 150 200)' \
+  '(-s --slideshow)'{-s,--slideshow}'[start a slideshow]' \
+  '(-t --interval)'{-t+,--interval=}'[seconds per image; starts a slideshow]:seconds' \
+  '--shuffle[start a slideshow in random order]' \
+  '(-r --recursive)'{-r,--recursive}'[include subfolders]' \
+  '--sort=[sort order]:field:(name modified created captured size dimensions type)' \
+  '--descending[sort from last to first]' \
+  '(-n --new-window)'{-n,--new-window}'[open a new window even if Revelio is running]' \
+  '--portable[keep settings next to the program]' \
+  '--no-preload[do not preload neighboring images]' \
+  '(- *)'{-h,--help}'[show the options and examples]' \
+  '(- *)'{-v,--version}'[show the version]' \
+  '(- *)--list-formats[list the file types this build can read]' \
+  '*:image, folder or web address:_files'

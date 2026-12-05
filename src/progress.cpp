@@ -25,6 +25,7 @@ void runWithProgress(QWidget *parent, QThreadPool *pool, const QString &title, i
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     QObject::connect(dialog, &QProgressDialog::canceled, dialog, [cancel] { *cancel = true; });
     const QPointer<QProgressDialog> shown(dialog);
+    const QPointer<QWidget> owner(parent); // the result is for it only while it exists
 
     pool->start([=] {
         QStringList errors;
@@ -42,10 +43,11 @@ void runWithProgress(QWidget *parent, QThreadPool *pool, const QString &title, i
             }, Qt::QueuedConnection);
         }
         const bool cancelled = *cancel || (stop && *stop && completed < count);
-        QMetaObject::invokeMethod(qApp, [shown, finished, completed, errors, cancelled] {
+        QMetaObject::invokeMethod(qApp, [shown, owner, finished, completed, errors, cancelled] {
             if (shown)
                 shown->close();
-            finished(completed, errors, cancelled);
+            if (owner)
+                finished(completed, errors, cancelled);
         }, Qt::QueuedConnection);
     });
 }

@@ -83,6 +83,7 @@ void MainWindow::createViewExtras(QMenu *view, QMenu *animation)
     checkable("clipping", tr("Highlight &Clipped Shadows and Highlights"),
               K(Qt::SHIFT | Qt::Key_C), [this](bool on) { m_view->setClipping(on); });
     auto *guideMenu = aids->addMenu(tr("&Guides"));
+    guideMenu->setObjectName(QStringLiteral("guidesMenu"));
     auto *guides = new QActionGroup(this);
     const std::pair<QString, ImageView::Guides> kinds[] = {
         {tr("None"), ImageView::Guides::None},
@@ -128,11 +129,11 @@ void MainWindow::compareOverlay()
                                                         QFileInfo(first).absolutePath());
     if (second.isEmpty())
         return;
-    statusBar()->showMessage(tr("Reading images…"));
+    notify(tr("Reading images…"), 15000); // until the result replaces it
     m_decodePool.start([this, first, second] {
         const QImage a = overlayImage(first), b = overlayImage(second);
         QMetaObject::invokeMethod(this, [this, a, b, first, second] {
-            statusBar()->clearMessage();
+            clearNotice();
             if (a.isNull() || b.isNull()) {
                 QMessageBox::warning(this, tr("Overlay"), tr("One of the images could not be read."));
                 return;
@@ -151,7 +152,7 @@ void MainWindow::compareEdited()
     if (!canActOnShownImage())
         return;
     if (!m_view->isTransformed()) {
-        statusBar()->showMessage(tr("Rotate or flip the image first."), 4000);
+        notify(tr("Rotate or flip the image first."), 4000);
         return;
     }
     const QString path = m_shownPath;

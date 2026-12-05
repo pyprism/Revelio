@@ -47,7 +47,7 @@ void MainWindow::openUrl(const QUrl &url, bool askFirst)
         return;
     }
     if (m_download) {
-        statusBar()->showMessage(tr("A download is already running."), 4000);
+        notify(tr("A download is already running."), 4000);
         return;
     }
     if (askFirst

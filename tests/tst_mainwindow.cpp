@@ -118,13 +118,14 @@ private slots:
     {
         MainWindow window;
         window.show();
-        auto *toolbar = window.findChild<QToolBar *>();
+        QVERIFY(!window.statusBar()->isVisibleTo(&window)); // the start screen has no info line
+        window.open({m_dir.path()});
+        QTRY_VERIFY(window.statusBar()->isVisibleTo(&window));
         trigger(window, "F&ull Screen");
         QTRY_VERIFY(!window.menuBar()->isVisibleTo(&window));
-        QVERIFY(!toolbar->isVisibleTo(&window));
         QVERIFY(!window.statusBar()->isVisibleTo(&window));
         trigger(window, "Leave Slideshow or Full Screen");
-        QTRY_VERIFY(toolbar->isVisibleTo(&window));
+        QTRY_VERIFY(window.menuBar()->isVisibleTo(&window));
         QVERIFY(window.statusBar()->isVisibleTo(&window));
     }
 
@@ -163,7 +164,7 @@ private slots:
         });
         poll.start(50);
         trigger(window, "&About Revelio");
-        QTRY_VERIFY(text.contains("Azland Studio"));
+        QTRY_VERIFY(text.contains("Ashutosh Das"));
         QVERIFY(text.contains("GPL"));
     }
 

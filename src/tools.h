@@ -22,6 +22,7 @@ class HistogramWidget : public QWidget
 public:
     explicit HistogramWidget(QWidget *parent = nullptr);
     void setImage(const QImage &image);
+    void setNote(const QString &note); // what the counts are of, when not the whole image
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -29,6 +30,7 @@ protected:
 private:
     Histogram m_histogram;
     bool m_empty = true;
+    QString m_note;
 };
 
 namespace Duplicates {

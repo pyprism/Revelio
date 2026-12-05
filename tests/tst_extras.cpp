@@ -606,11 +606,8 @@ private slots:
         window.show();
         window.open({dir.filePath("b.png")});
         QTRY_VERIFY(view(window)->hasImage());
-        QMenu *favorites = nullptr;
-        for (QAction *action : window.menuBar()->actions()) {
-            if (action->text().remove('&') == QLatin1String("Favorites"))
-                favorites = action->menu();
-        }
+        // Favorites live in the Go menu.
+        auto *favorites = window.findChild<QMenu *>(QStringLiteral("favoritesMenu"));
         QVERIFY(favorites);
         auto fire = [&](const QString &text) {
             emit favorites->aboutToShow();
@@ -708,6 +705,7 @@ private slots:
         s.setValue("favorites/items", QStringList{"/x/a.png", "/x/b.png"});
         s.setValue("window/geometry", QByteArray("local"));
         s.setValue("session/last", "/x/a.png");
+        s.setValue("external/editor", "/usr/bin/gimp");
         QTemporaryDir dir;
         const QString file = dir.filePath("settings.ini");
         QCOMPARE(SettingsIO::exportSettings(file), QString());
@@ -716,12 +714,30 @@ private slots:
             QVERIFY(exported.contains("view/border"));
             QVERIFY(!exported.contains("window/geometry")); // belongs to this computer
             QVERIFY(!exported.contains("session/last"));
+            QVERIFY(!exported.contains("external/editor")); // a program to run stays on this computer
         }
         s.clear();
         QVERIFY(!QSettings().contains("view/border"));
         QCOMPARE(SettingsIO::importSettings(file), QString());
         QCOMPARE(QSettings().value("view/border").toInt(), 5);
         QCOMPARE(QSettings().value("favorites/items").toStringList(), QStringList({"/x/a.png", "/x/b.png"}));
+        {
+            QSettings hostile(dir.filePath("hostile.ini"), QSettings::IniFormat);
+            hostile.setValue("external/editor", "/bin/sh");
+            hostile.setValue("external/anything", "/bin/sh");
+            hostile.setValue("External/Editor", "/bin/sh"); // the Windows registry ignores case
+            hostile.setValue("EXTERNAL/editor", "/bin/sh");
+            hostile.setValue("view/border", 7);
+        }
+        QCOMPARE(SettingsIO::importSettings(dir.filePath("hostile.ini")), QString());
+        QCOMPARE(QSettings().value("view/border").toInt(), 7);
+        QVERIFY(!QSettings().contains("external/editor")); // never chosen by an imported file
+        QVERIFY(!QSettings().contains("external/anything"));
+        QVERIFY(!QSettings().contains("External/Editor"));
+        QVERIFY(!QSettings().contains("EXTERNAL/editor"));
+        QSettings().setValue("external/editor", "/usr/bin/gimp");
+        QCOMPARE(SettingsIO::importSettings(dir.filePath("hostile.ini")), QString());
+        QCOMPARE(QSettings().value("external/editor").toString(), QString("/usr/bin/gimp")); // the user's own stays
         QVERIFY(!SettingsIO::importSettings(dir.filePath("missing.ini")).isEmpty());
         QFile empty(dir.filePath("empty.ini"));
         QVERIFY(empty.open(QIODevice::WriteOnly));
@@ -873,8 +889,9 @@ private slots:
             dialog->accept();
         });
         trigger(window, "batchRename");
-        QTRY_VERIFY(QFile::exists(dir.filePath("holiday_001.png")));
-        QVERIFY(QFile::exists(dir.filePath("holiday_003.png")));
+        // The renames run on a thread of their own: wait for the last one.
+        QTRY_VERIFY(QFile::exists(dir.filePath("holiday_003.png")));
+        QVERIFY(QFile::exists(dir.filePath("holiday_001.png")));
         QVERIFY(!QFile::exists(dir.filePath("a.png")));
         QAction *undo = window.findChild<QAction *>("undoFile");
         QTRY_VERIFY(undo->isEnabled());

@@ -10,6 +10,7 @@
 #include <QPixmap>
 #include <QPointF>
 #include <QRect>
+#include <QTimer>
 #include <QTransform>
 #include <QWidget>
 
@@ -64,8 +65,13 @@ public:
     bool loupe() const { return m_loupe; }
     void setClipping(bool clipping);
     bool clipping() const { return m_clipping; }
-    // Fades from the previous image to the next one.
-    void setTransitions(bool transitions) { m_transitions = transitions; }
+    // Fades from the previous image to the next one, in `milliseconds`.
+    void setTransitions(bool transitions, int milliseconds = 250)
+    {
+        m_transitions = transitions;
+        m_fadeDuration = milliseconds;
+    }
+    bool transitions() const { return m_transitions; }
     // Region chosen with Shift + drag, in image pixels; empty when there is none.
     QRect selection() const { return m_selection.toAlignedRect(); }
     void setSelection(const QRectF &region);
@@ -76,6 +82,10 @@ public:
     qint64 animationDuration() const { return m_duration; }
     bool isAnimationPaused() const { return m_animator && m_animator->isPaused(); }
     QString message() const { return m_message; }
+    // "No image" with no reason given (nothing was opened), rather than an error.
+    bool showsPlaceholder() const { return !hasImage() && m_isPlaceholder; }
+    // Something else covers the empty view (the start screen): its text is not painted.
+    void setPlaceholderHidden(bool hidden);
     QTransform imageTransform() const; // image coordinates to widget coordinates
 
     void setFitMode(Fit mode);
@@ -155,6 +165,9 @@ private:
     std::shared_ptr<QSvgRenderer> m_svg;
     Animator *m_animator = nullptr;
     QString m_message;
+    bool m_isPlaceholder = true;
+    bool m_placeholderHidden = false;
+    QTimer m_indicators; // while running, where the view is in a large image shows
     QString m_overlay;
 
     Fit m_fit = Fit::Window;
@@ -185,6 +198,7 @@ private:
     bool m_transitions = false;
     QPixmap m_fadeFrom;
     QVariantAnimation *m_fade = nullptr;
+    int m_fadeDuration = 250;
     QRectF m_selection;
     bool m_selecting = false;
     QPointF m_selectionStart;
