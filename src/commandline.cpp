@@ -38,7 +38,8 @@ const QList<Option> &options()
         {{"portable"}, {}, "Keep settings in revelio-data next to the program", "Startup"},
         {{"no-preload"}, {}, "Do not preload neighboring images", "Startup"},
         {{"h", "?", "help"}, {}, "Show this help", "Information"},
-        {{"v", "version"}, {}, "Show the version", "Information"},
+        {{"v", "version"}, {}, "Show the version, Qt's and the image decoders", "Information"},
+        {{"list-formats"}, {}, "List the file types this build can read", "Information"},
         // Earlier spellings, still read.
         {{"fit"}, {}, {}, {}},
         {{"slideshow-interval"}, "seconds", {}, {}},
@@ -175,7 +176,8 @@ QString helpText()
         "  revelio -r -t 3 ~/Pictures        Slideshow of a folder and its subfolders\n"
         "  revelio -z fit *.jpg              Only these files, fitted to the window\n"
         "  revelio ~/Pictures ~/Downloads    Each folder in its own tab\n"
-        "  curl -s https://example.com/a.png | revelio -\n");
+        "  curl -s https://example.com/a.png | revelio -\n"
+        "  revelio --list-formats | grep avif\n");
     return text;
 }
 
@@ -244,6 +246,10 @@ Result parse(const QStringList &arguments, const QString &workingDirectory)
     }
     if (parser.isSet(QStringLiteral("version"))) {
         result.action = Action::Version;
+        return result;
+    }
+    if (parser.isSet(QStringLiteral("list-formats"))) {
+        result.action = Action::ListFormats;
         return result;
     }
 

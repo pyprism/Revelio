@@ -247,9 +247,33 @@ int main(int argc, char *argv[])
     case CommandLine::Action::Help:
         show(argc, argv, CommandLine::helpText(), false);
         return kSuccess;
-    case CommandLine::Action::Version:
-        show(argc, argv, QStringLiteral("Revelio %1\n").arg(QStringLiteral(REVELIO_VERSION)), false);
+    case CommandLine::Action::Version: {
+        // Plugins and system codecs are looked up through an application object; one
+        // without a GUI, so that no display is needed.
+        QCoreApplication core(argc, argv);
+        QString text = QStringLiteral("Revelio %1\n").arg(QStringLiteral(REVELIO_VERSION));
+        text += QStringLiteral("Qt %1 (built with %2)\n").arg(QString::fromLatin1(qVersion()), QStringLiteral(QT_VERSION_STR));
+        text += QStringLiteral("Image formats beyond Qt's: %1\n").arg(ExtraFormats::describe());
+#ifdef REVELIO_HAVE_EXIV2
+        text += QStringLiteral("Metadata: Exiv2\n");
+#else
+        text += QStringLiteral("Metadata: Qt only (built without Exiv2)\n");
+#endif
+        show(argc, argv, text, false);
         return kSuccess;
+    }
+    case CommandLine::Action::ListFormats: {
+        QCoreApplication core(argc, argv);
+        QStringList formats;
+        const auto qt = QImageReader::supportedImageFormats();
+        for (const QByteArray &format : qt)
+            formats << QString::fromLatin1(format).toLower();
+        formats += ExtraFormats::suffixes();
+        formats.sort();
+        formats.removeDuplicates();
+        show(argc, argv, formats.join(QLatin1Char('\n')) + QLatin1Char('\n'), false);
+        return kSuccess;
+    }
     case CommandLine::Action::Error: {
         QString text = QStringLiteral("revelio: %1\n").arg(parsed.error);
         if (!parsed.hint.isEmpty())

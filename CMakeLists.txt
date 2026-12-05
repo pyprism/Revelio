@@ -91,6 +91,9 @@ message(STATUS "More image formats: AVIF=${libavif_FOUND} JXL=${LIBJXL_FOUND} EX
 qt_add_executable(revelio src/main.cpp)
 target_compile_definitions(revelio PRIVATE REVELIO_VERSION="${REVELIO_VERSION_TEXT}")
 target_link_libraries(revelio PRIVATE revelio_core)
+if(REVELIO_WITH_EXIV2) # for --version
+    target_compile_definitions(revelio PRIVATE REVELIO_HAVE_EXIV2)
+endif()
 if(WIN32)
     target_link_libraries(revelio PRIVATE shell32) # CommandLineToArgvW
 endif()
@@ -174,6 +177,12 @@ else()
         RENAME io.github.pyprism.Revelio.png)
     install(FILES LICENSE README.md packaging/THIRD-PARTY.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
     install(DIRECTORY packaging/licenses DESTINATION ${CMAKE_INSTALL_DOCDIR})
+    # The manual page and shell completions of the revelio command.
+    install(FILES packaging/revelio.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+    install(FILES packaging/completions/revelio.bash
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/bash-completion/completions RENAME revelio)
+    install(FILES packaging/completions/_revelio DESTINATION ${CMAKE_INSTALL_DATADIR}/zsh/site-functions)
+    install(FILES packaging/completions/revelio.fish DESTINATION ${CMAKE_INSTALL_DATADIR}/fish/vendor_completions.d)
 endif()
 
 set(CPACK_PACKAGE_NAME revelio)

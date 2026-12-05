@@ -41,7 +41,7 @@ struct Request
     static std::optional<Request> fromJson(const QJsonObject &object);
 };
 
-enum class Action { Run, Help, Version, Error };
+enum class Action { Run, Help, Version, ListFormats, Error };
 
 struct Result
 {
