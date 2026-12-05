@@ -143,6 +143,43 @@ private slots:
         QDir(data).removeRecursively();
     }
 
+    void singleInstanceListensInThePrivateRuntimeFolder()
+    {
+#if !defined(Q_OS_UNIX) || defined(Q_OS_MACOS)
+        QSKIP("The runtime folder is where Linux and the BSDs keep the socket.");
+#else
+        QTemporaryDir home, runtime; // QTemporaryDir is created with 0700, as a runtime folder must be
+        QVERIFY(QDir().mkpath(home.filePath("config/Revelio")));
+        QFile config(home.filePath("config/Revelio/Revelio.conf"));
+        QVERIFY(config.open(QIODevice::WriteOnly));
+        config.write("[session]\nsingleInstance=true\n");
+        config.close();
+        QProcessEnvironment env = environment(home.path());
+        env.insert("XDG_RUNTIME_DIR", runtime.path());
+
+        QProcess first;
+        first.setProcessEnvironment(env);
+        first.start(REVELIO_EXE, {});
+        QVERIFY(first.waitForStarted());
+        auto sockets = [&] { return QDir(runtime.path()).entryList({"revelio-*"}, QDir::System | QDir::Files); };
+        QTRY_VERIFY_WITH_TIMEOUT(!sockets().isEmpty(), 10000);
+
+        // A second start hands its file to the first and leaves.
+        QFile image(home.filePath("a.png"));
+        QVERIFY(image.open(QIODevice::WriteOnly));
+        image.write(png());
+        image.close();
+        QProcess second;
+        second.setProcessEnvironment(env);
+        second.start(REVELIO_EXE, {image.fileName()});
+        QVERIFY(second.waitForFinished(10000));
+        QCOMPARE(second.exitCode(), 0);
+        QCOMPARE(first.state(), QProcess::Running);
+        first.kill();
+        first.waitForFinished(5000);
+#endif
+    }
+
     void aMarkerFileTurnsOnPortableMode()
     {
         const QString folder = programFolder();

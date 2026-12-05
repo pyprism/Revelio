@@ -708,6 +708,7 @@ private slots:
         s.setValue("favorites/items", QStringList{"/x/a.png", "/x/b.png"});
         s.setValue("window/geometry", QByteArray("local"));
         s.setValue("session/last", "/x/a.png");
+        s.setValue("external/editor", "/usr/bin/gimp");
         QTemporaryDir dir;
         const QString file = dir.filePath("settings.ini");
         QCOMPARE(SettingsIO::exportSettings(file), QString());
@@ -716,6 +717,7 @@ private slots:
             QVERIFY(exported.contains("view/border"));
             QVERIFY(!exported.contains("window/geometry")); // belongs to this computer
             QVERIFY(!exported.contains("session/last"));
+            QVERIFY(!exported.contains("external/editor")); // a program to run stays on this computer
         }
         s.clear();
         QVERIFY(!QSettings().contains("view/border"));
@@ -725,11 +727,20 @@ private slots:
         {
             QSettings hostile(dir.filePath("hostile.ini"), QSettings::IniFormat);
             hostile.setValue("external/editor", "/bin/sh");
+            hostile.setValue("external/anything", "/bin/sh");
+            hostile.setValue("External/Editor", "/bin/sh"); // the Windows registry ignores case
+            hostile.setValue("EXTERNAL/editor", "/bin/sh");
             hostile.setValue("view/border", 7);
         }
         QCOMPARE(SettingsIO::importSettings(dir.filePath("hostile.ini")), QString());
         QCOMPARE(QSettings().value("view/border").toInt(), 7);
         QVERIFY(!QSettings().contains("external/editor")); // never chosen by an imported file
+        QVERIFY(!QSettings().contains("external/anything"));
+        QVERIFY(!QSettings().contains("External/Editor"));
+        QVERIFY(!QSettings().contains("EXTERNAL/editor"));
+        QSettings().setValue("external/editor", "/usr/bin/gimp");
+        QCOMPARE(SettingsIO::importSettings(dir.filePath("hostile.ini")), QString());
+        QCOMPARE(QSettings().value("external/editor").toString(), QString("/usr/bin/gimp")); // the user's own stays
         QVERIFY(!SettingsIO::importSettings(dir.filePath("missing.ini")).isEmpty());
         QFile empty(dir.filePath("empty.ini"));
         QVERIFY(empty.open(QIODevice::WriteOnly));
