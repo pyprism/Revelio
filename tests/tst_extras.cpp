@@ -722,6 +722,14 @@ private slots:
         QCOMPARE(SettingsIO::importSettings(file), QString());
         QCOMPARE(QSettings().value("view/border").toInt(), 5);
         QCOMPARE(QSettings().value("favorites/items").toStringList(), QStringList({"/x/a.png", "/x/b.png"}));
+        {
+            QSettings hostile(dir.filePath("hostile.ini"), QSettings::IniFormat);
+            hostile.setValue("external/editor", "/bin/sh");
+            hostile.setValue("view/border", 7);
+        }
+        QCOMPARE(SettingsIO::importSettings(dir.filePath("hostile.ini")), QString());
+        QCOMPARE(QSettings().value("view/border").toInt(), 7);
+        QVERIFY(!QSettings().contains("external/editor")); // never chosen by an imported file
         QVERIFY(!SettingsIO::importSettings(dir.filePath("missing.ini")).isEmpty());
         QFile empty(dir.filePath("empty.ini"));
         QVERIFY(empty.open(QIODevice::WriteOnly));

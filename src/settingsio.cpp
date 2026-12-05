@@ -23,10 +23,12 @@
 namespace SettingsIO {
 
 namespace {
-// Settings that describe this computer's windows, not the user's choices.
+// Settings that describe this computer's windows, not the user's choices. Programs
+// to run are local too: an imported file must not choose what Revelio starts.
 bool isLocal(const QString &key)
 {
-    return key.startsWith(QLatin1String("window/")) || key == QLatin1String("session/last")
+    return key.startsWith(QLatin1String("window/")) || key.startsWith(QLatin1String("external/"))
+           || key == QLatin1String("session/last")
            || key == QLatin1String("lastFolder") || key == QLatin1String("lastTarget");
 }
 }
