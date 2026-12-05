@@ -201,9 +201,13 @@ QImage ExtraFormats::readDds(const QByteArray &data, QString *error)
             }
             if (code == 0) {
                 // R8G8B8A8 or B8G8R8A8 with no mask in the header
-                QImage image(int(width), int(height), QImage::Format_RGBA8888);
                 if (size - offset < qint64(width) * height * 4) {
                     *error = tr("The file is cut short.");
+                    return {};
+                }
+                QImage image(int(width), int(height), QImage::Format_RGBA8888);
+                if (image.isNull()) {
+                    *error = tr("Not enough memory for the picture.");
                     return {};
                 }
                 for (quint32 y = 0; y < height; ++y)
@@ -369,6 +373,10 @@ QImage ExtraFormats::readRadianceHdr(const QByteArray &data, QString *error)
     // Scanline by scanline into RGBE, then tone mapped.
     QByteArray rgbeLine(width * 4, 0);
     QImage image(width, height, QImage::Format_RGB32);
+    if (image.isNull()) {
+        *error = tr("Not enough memory for the picture.");
+        return {};
+    }
     auto toneMap = [](float v) {
         v = v / (1.0f + v); // Reinhard
         v = std::pow(qMax(0.0f, v), 1.0f / 2.2f);
