@@ -4,6 +4,7 @@
 #include "dialogs.h"
 #include "imageview.h"
 #include "mainwindow.h"
+#include "ui/canvasmarks.h"
 #include "ui/commandpalette.h"
 #include "ui/controlbar.h"
 #include "ui/overlay.h"
@@ -20,9 +21,11 @@
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QContextMenuEvent>
+#include <QDragEnterEvent>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMimeData>
 #include <QTableWidget>
 #include <QTimer>
 #include <QListView>
@@ -36,6 +39,7 @@
 #include <QTest>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QUrl>
 
 #include <functional>
 
@@ -560,6 +564,51 @@ private slots:
         dialog.findChild<QPushButton *>(QStringLiteral("resetKeys"))->click();
         QCOMPARE(edits.at(1)->keySequence(), QKeySequence(Qt::Key_X));
         QVERIFY(note->text().isEmpty());
+    }
+
+    // ------------------------------------------------------------ canvas marks
+
+    void slowLoadsShowABusyLineQuickOnesNothing()
+    {
+        QWidget area;
+        area.resize(400, 300);
+        area.show();
+        BusyLine line(&area);
+        line.start();
+        QVERIFY(!line.isVisible()); // a quick load ends before it shows
+        line.stop();
+        QTest::qWait(400);
+        QVERIFY(!line.isVisible());
+        line.start();
+        QTRY_VERIFY(line.isVisible());
+        QCOMPARE(line.width(), 400);
+        line.stop();
+        QVERIFY(!line.isVisible());
+    }
+
+    void draggedFilesShowWhereTheyLand()
+    {
+        MainWindow window;
+        window.resize(700, 500);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *zone = window.findChild<DropZone *>();
+        QVERIFY(zone && !zone->isVisible());
+        QMimeData data;
+        data.setUrls({QUrl::fromLocalFile(m_dir.filePath("a.png"))});
+        QDragEnterEvent enter(QPoint(100, 100), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&window, &enter);
+        QVERIFY(zone->isVisible());
+        QCOMPARE(zone->size(), view(window)->size());
+        QDragLeaveEvent leave;
+        QApplication::sendEvent(&window, &leave);
+        QVERIFY(!zone->isVisible());
+        // Dropped, it goes, and the image opens.
+        QApplication::sendEvent(&window, &enter);
+        QDropEvent drop(QPointF(100, 100), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&window, &drop);
+        QVERIFY(!zone->isVisible());
+        QTRY_VERIFY(view(window)->hasImage());
     }
 
     void panelKeysFollowOnePattern()

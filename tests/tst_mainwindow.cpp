@@ -118,6 +118,9 @@ private slots:
     {
         MainWindow window;
         window.show();
+        QVERIFY(!window.statusBar()->isVisibleTo(&window)); // the start screen has no info line
+        window.open({m_dir.path()});
+        QTRY_VERIFY(window.statusBar()->isVisibleTo(&window));
         trigger(window, "F&ull Screen");
         QTRY_VERIFY(!window.menuBar()->isVisibleTo(&window));
         QVERIFY(!window.statusBar()->isVisibleTo(&window));

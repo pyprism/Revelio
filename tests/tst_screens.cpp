@@ -11,6 +11,9 @@
 #include <QAction>
 #include <QApplication>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QMimeData>
+#include <QUrl>
 #include <QFile>
 #include <QMenu>
 #include <QMenuBar>
@@ -129,6 +132,16 @@ private slots:
 
             window.notify(QStringLiteral("Copied"));
             save(window, theme + QStringLiteral("04-message"));
+
+            {
+                QMimeData data;
+                data.setUrls({QUrl::fromLocalFile(QDir::tempPath())});
+                QDragEnterEvent enter(QPoint(200, 200), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+                QApplication::sendEvent(&window, &enter);
+                save(window, theme + QStringLiteral("14-drop"));
+                QDragLeaveEvent leave;
+                QApplication::sendEvent(&window, &leave);
+            }
 
             trigger(window, QStringLiteral("commands"));
             QTest::keyClicks(QApplication::focusWidget(), QStringLiteral("rot"));
