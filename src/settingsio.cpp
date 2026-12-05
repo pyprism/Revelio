@@ -24,12 +24,15 @@ namespace SettingsIO {
 
 namespace {
 // Settings that describe this computer's windows, not the user's choices. Programs
-// to run are local too: an imported file must not choose what Revelio starts.
+// to run are local too: an imported file must not choose what Revelio starts. Case is
+// ignored, as the Windows registry ignores it.
 bool isLocal(const QString &key)
 {
-    return key.startsWith(QLatin1String("window/")) || key.startsWith(QLatin1String("external/"))
-           || key == QLatin1String("session/last")
-           || key == QLatin1String("lastFolder") || key == QLatin1String("lastTarget");
+    const auto is = [&key](QLatin1String name) { return key.compare(name, Qt::CaseInsensitive) == 0; };
+    return key.startsWith(QLatin1String("window/"), Qt::CaseInsensitive)
+           || key.startsWith(QLatin1String("external/"), Qt::CaseInsensitive)
+           || is(QLatin1String("session/last")) || is(QLatin1String("lastFolder"))
+           || is(QLatin1String("lastTarget"));
 }
 }
 
