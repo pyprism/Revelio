@@ -474,7 +474,7 @@ private slots:
         window.show();
         window.open({dir.path()});
         QTRY_COMPARE(status(window), QStringLiteral("1 of 2   100%"));
-        window.startSlideshow(1);
+        window.startSlideshow(std::chrono::seconds(1));
         QTRY_COMPARE_WITH_TIMEOUT(status(window), QStringLiteral("2 of 2   100%"), 3000);
         window.stopSlideshow();
         QTest::qWait(1300);

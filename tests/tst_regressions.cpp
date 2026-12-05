@@ -125,7 +125,7 @@ private slots:
         window.show();
         window.open({dir.path()});
         QTRY_VERIFY(view(window)->hasImage());
-        window.startSlideshow(1);
+        window.startSlideshow(std::chrono::seconds(1));
         answer<QInputDialog>(1500, [](QInputDialog *dialog) {
             dialog->setTextValue("renamed.png");
             dialog->accept();
@@ -145,7 +145,7 @@ private slots:
         window.show();
         window.open({dir.path()});
         QTRY_VERIFY(view(window)->hasImage());
-        window.startSlideshow(1);
+        window.startSlideshow(std::chrono::seconds(1));
         answer<QMessageBox>(1500, [](QMessageBox *box) { box->button(QMessageBox::Yes)->click(); });
         trigger(window, "delete");
         QTRY_VERIFY(!QFile::exists(dir.filePath("a.png")));
@@ -215,7 +215,7 @@ private slots:
             window.show();
             window.open({dir.path()});
             QTRY_VERIFY(view(window)->hasImage());
-            window.startSlideshow(1);
+            window.startSlideshow(std::chrono::seconds(1));
             const QString folder = target.path();
             answer<QMessageBox>(2500, [](QMessageBox *box) {
                 qWarning("Unexpected message: %s", qPrintable(box->text()));
@@ -456,7 +456,8 @@ private slots:
         QVERIFY(!first.isVisible());
         QFileOpenEvent event(dir.filePath("b.png"));
         QCoreApplication::sendEvent(qApp, &event);
-        QCOMPARE(second.windowTitle(), QStringLiteral("b.png - Revelio"));
+        // Events that arrive together are opened together, a moment later.
+        QTRY_COMPARE(second.windowTitle(), QStringLiteral("b.png - Revelio"));
         QCOMPARE(first.windowTitle(), QStringLiteral("Revelio"));
     }
 

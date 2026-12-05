@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "commandline.h"
 #include "imagefilter.h"
 #include "imageloader.h"
 #include "imageview.h"
@@ -14,6 +15,7 @@
 #include <QTimer>
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <QPointer>
@@ -43,18 +45,25 @@ public:
     // The window that files from outside (another instance, "Open With")
     // belong to: the last one used that is still visible.
     static MainWindow *target();
-    static void openExternally(const QStringList &paths);
+    static void openFromOutside(const CommandLine::Request &request);
+    static void openExternally(const QStringList &paths); // files, folders and web addresses
     ~MainWindow() override;
 
     // A single file browses its folder; several files browse only themselves.
     void open(const QStringList &paths);
-    void startSlideshow(int intervalSeconds = 0);
+    // What was asked for on the command line or from outside: its options, then the
+    // image from standard input, the files given together, and each folder in a tab.
+    void openRequest(const CommandLine::Request &request);
+    void startSlideshow(std::chrono::milliseconds interval = {}); // zero: the saved interval
     void stopSlideshow();
     // Command-line options apply to one run, so they are not remembered.
     void setRecursive(bool recursive, bool remember = true);
     void setSort(SortKey key, bool remember = true);
+    void setDescending(bool descending, bool remember = true);
     void setZoomPercent(double percent);
     void fitForThisRun(); // fit to the window, leaving the saved view setting alone
+    // How every image of this run is shown (zoomPercent > 0: that zoom), not saved.
+    void setViewForThisRun(ImageView::Fit fit, double zoomPercent = 0.0);
     void setPreload(bool preload) { m_preload = preload; }
     void enterFullScreen();
     // A set of images that is not a folder, for example favorites.
@@ -215,6 +224,12 @@ private:
     bool m_loadingFull = false;
     bool m_preload = true;
     bool m_fitForThisRun = false; // until a fit mode is chosen by hand
+    // A slideshow asked for before the images are known; it starts once they are.
+    std::optional<std::chrono::milliseconds> m_slideshowWhenReady;
+    void startSlideshowWhenReady();
+    // Finder sends one "open" event per file; those arriving together open together.
+    QStringList m_openedFromOutside;
+    QTimer m_openFromOutsideTimer;
     QFileSystemWatcher *m_watcher;
     QTimer m_rescanTimer;
 
@@ -246,5 +261,6 @@ private:
     QList<QAction *> m_commands; // configurable shortcuts
     QList<QAction *> m_sortActions;
     QAction *m_recursiveAction = nullptr;
+    QAction *m_descendingAction = nullptr;
     QAction *m_shuffle = nullptr;
 };

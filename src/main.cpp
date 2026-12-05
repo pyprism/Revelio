@@ -1,33 +1,183 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Ashutosh Das
 
+#include "commandline.h"
 #include "extraformats.h"
 #include "mainwindow.h"
 #include "metadata.h"
 #include "settingsio.h"
 
-#include <cstdio>
 #include <QApplication>
-#include <QCommandLineParser>
+#include <QBuffer>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QIcon>
 #include <QImageReader>
+#include <QJsonDocument>
 #include <QLocalServer>
 #include <QLocalSocket>
-#include <QBuffer>
-#include <QFile>
+#include <QMessageBox>
 #include <QSettings>
 #include <QStandardPaths>
-#include <QTemporaryFile>
-#include <QUrl>
+#include <QTemporaryDir>
+
+#include <cstdio>
+#include <memory>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX // keep std::min and std::max usable
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace {
 
+enum ExitCode { kSuccess = 0, kFailure = 1, kUsage = 2 };
+
+// Whether anyone reads stdout and stderr. A desktop launch has no terminal: its errors
+// are shown in the window (or, on Windows, in a message box) instead.
+#ifdef Q_OS_WIN
+bool g_outputIsRead = true;
+#endif
+bool g_errorsAreRead = false;
+
+void setUpOutput()
+{
+#ifdef Q_OS_WIN
+    // A GUI program gets no console. Output already going somewhere (a pipe, a file) is
+    // left alone; otherwise it goes to the console Revelio was started from, if any.
+    auto redirected = [](DWORD id) {
+        const HANDLE handle = GetStdHandle(id);
+        return handle != nullptr && handle != INVALID_HANDLE_VALUE;
+    };
+    g_outputIsRead = redirected(STD_OUTPUT_HANDLE);
+    g_errorsAreRead = redirected(STD_ERROR_HANDLE);
+    if ((!g_outputIsRead || !g_errorsAreRead) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+        FILE *stream = nullptr;
+        if (!g_outputIsRead)
+            g_outputIsRead = freopen_s(&stream, "CONOUT$", "w", stdout) == 0;
+        if (!g_errorsAreRead)
+            g_errorsAreRead = freopen_s(&stream, "CONOUT$", "w", stderr) == 0;
+    }
+    // An image arrives on standard input as bytes, not as text.
+    if (_fileno(stdin) >= 0)
+        _setmode(_fileno(stdin), _O_BINARY);
+#else
+    g_errorsAreRead = isatty(STDERR_FILENO);
+#endif
+    // Qt's own switch for "the log is read on stderr", which the tests set too.
+    if (qEnvironmentVariableIsSet("QT_FORCE_STDERR_LOGGING"))
+        g_errorsAreRead = true;
+}
+
+// The arguments with every file name intact: on Windows argv is in the ANSI code page.
+QStringList arguments(int argc, char *argv[])
+{
+    QStringList list;
+#ifdef Q_OS_WIN
+    int count = 0;
+    if (LPWSTR *wide = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        for (int i = 0; i < count; ++i)
+            list << QString::fromWCharArray(wide[i]);
+        LocalFree(wide);
+        return list;
+    }
+#endif
+    for (int i = 0; i < argc; ++i)
+        list << QString::fromLocal8Bit(argv[i]);
+    return list;
+}
+
+void print(FILE *stream, const QString &text)
+{
+    // Plain stdio: the Qt log goes to the journal on some distributions.
+    const QByteArray bytes = text.toLocal8Bit();
+    std::fwrite(bytes.constData(), 1, size_t(bytes.size()), stream);
+    std::fflush(stream);
+}
+
+void report(const QString &text)
+{
+    print(stderr, QStringLiteral("revelio: ") + text + QLatin1Char('\n'));
+}
+
+// Help, the version or a mistake, where it can be read.
+void show(int &argc, char **argv, const QString &text, bool isError)
+{
+#ifdef Q_OS_WIN
+    if (!(isError ? g_errorsAreRead : g_outputIsRead)) {
+        QApplication app(argc, argv);
+        QMessageBox box(isError ? QMessageBox::Warning : QMessageBox::Information, QStringLiteral("Revelio"),
+                        QStringLiteral("<pre>%1</pre>").arg(text.toHtmlEscaped()));
+        box.setTextFormat(Qt::RichText);
+        box.exec();
+        return;
+    }
+#else
+    Q_UNUSED(argc)
+    Q_UNUSED(argv)
+#endif
+    print(isError ? stderr : stdout, text);
+}
+
+bool standardInputIsTerminal()
+{
+#ifdef Q_OS_WIN
+    const int handle = _fileno(stdin);
+    return handle < 0 || _isatty(handle);
+#else
+    return isatty(STDIN_FILENO);
+#endif
+}
+
+// Stores the image on standard input in `folder`, for the window to open.
+int readStandardInput(CommandLine::Request *request, const QTemporaryDir &folder)
+{
+    if (standardInputIsTerminal()) {
+        report(QStringLiteral("nothing is piped to standard input. Example: cat a.png | revelio -"));
+        return kUsage;
+    }
+    constexpr qint64 kMaximum = 512LL * 1024 * 1024;
+    QByteArray bytes;
+    char chunk[1 << 16];
+    size_t count = 0;
+    while ((count = std::fread(chunk, 1, sizeof chunk, stdin)) > 0) {
+        if (bytes.size() + qint64(count) > kMaximum) {
+            report(QStringLiteral("the image on standard input is larger than 512 MB."));
+            return kFailure;
+        }
+        bytes.append(chunk, qsizetype(count));
+    }
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::ReadOnly);
+    QByteArray format = QImageReader(&buffer).format();
+    if (format.isEmpty())
+        format = ExtraFormats::suffixFromContent(bytes.left(64));
+    if (format.isEmpty()) {
+        report(QStringLiteral("standard input is not an image Revelio can read."));
+        return kFailure;
+    }
+    const QString path = folder.filePath(QStringLiteral("standard-input.") + QString::fromLatin1(format));
+    QFile file(path);
+    if (!folder.isValid() || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) {
+        report(QStringLiteral("the image from standard input could not be stored."));
+        return kFailure;
+    }
+    request->standardInputFile = path;
+    return kSuccess;
+}
+
 QString serverName()
 {
-    // One server per user.
-    const QString name = QStringLiteral("revelio-%1").arg(qHash(QDir::homePath(), size_t(0)));
+    // One server per user. "2": requests are JSON; an older running copy is not asked.
+    const QString name = QStringLiteral("revelio-2-%1").arg(qHash(QDir::homePath(), size_t(0)));
 #if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
     // Not in the shared /tmp, where another user could take the name first, but in the
     // runtime folder only this user can enter. Without one there is no single instance.
@@ -38,35 +188,50 @@ QString serverName()
 #endif
 }
 
-bool sendToRunningInstance(const QStringList &paths)
+enum class Handover { Done, NoneRunning, NoAnswer };
+
+Handover handOver(const CommandLine::Request &request)
 {
-    if (serverName().isEmpty())
-        return false;
+    const QString name = serverName();
+    if (name.isEmpty())
+        return Handover::NoneRunning;
     QLocalSocket socket;
-    socket.connectToServer(serverName());
-    if (!socket.waitForConnected(500))
-        return false;
-    socket.write(paths.join('\n').toUtf8());
-    socket.waitForBytesWritten(1000);
-    socket.disconnectFromServer();
-    return true;
+    socket.connectToServer(name);
+    if (!socket.waitForConnected(1000)) {
+        const auto error = socket.error();
+        return error == QLocalSocket::ServerNotFoundError || error == QLocalSocket::ConnectionRefusedError
+                   ? Handover::NoneRunning
+                   : Handover::NoAnswer; // running, but busy: its name must not be taken
+    }
+    socket.write(QJsonDocument(request.toJson()).toJson(QJsonDocument::Compact));
+    socket.disconnectFromServer(); // after what was written has gone
+    if (socket.state() != QLocalSocket::UnconnectedState)
+        socket.waitForDisconnected(3000);
+    return Handover::Done;
 }
 
 void listen(QLocalServer &server)
 {
-    if (serverName().isEmpty())
+    const QString name = serverName();
+    if (name.isEmpty())
         return;
     server.setSocketOptions(QLocalServer::UserAccessOption);
-    QLocalServer::removeServer(serverName()); // left behind by a crash
-    if (!server.listen(serverName()))
+    QLocalServer::removeServer(name); // left behind by a crash: nothing answered on it
+    if (!server.listen(name))
         return;
     QObject::connect(&server, &QLocalServer::newConnection, &server, [&server] {
-        QLocalSocket *socket = server.nextPendingConnection();
-        QObject::connect(socket, &QLocalSocket::disconnected, &server, [socket] {
-            const QString text = QString::fromUtf8(socket->readAll());
-            MainWindow::openExternally(text.split('\n', Qt::SkipEmptyParts));
-            socket->deleteLater();
-        });
+        while (QLocalSocket *socket = server.nextPendingConnection()) {
+            auto receive = [socket] {
+                const QJsonDocument document = QJsonDocument::fromJson(socket->readAll());
+                if (const auto request = CommandLine::Request::fromJson(document.object()))
+                    MainWindow::openFromOutside(*request);
+                socket->deleteLater();
+            };
+            if (socket->state() == QLocalSocket::UnconnectedState)
+                receive(); // it was quicker than us
+            else
+                QObject::connect(socket, &QLocalSocket::disconnected, &server, receive);
+        }
     });
 }
 
@@ -74,13 +239,39 @@ void listen(QLocalServer &server)
 
 int main(int argc, char *argv[])
 {
+    setUpOutput();
+    QCoreApplication::setOrganizationName(QStringLiteral("Revelio"));
+    QCoreApplication::setApplicationName(QStringLiteral("Revelio"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(REVELIO_VERSION));
+
+    // Before any window or display is needed: help and mistakes are answered anywhere,
+    // over ssh as well.
+    const CommandLine::Result parsed = CommandLine::parse(arguments(argc, argv), QDir::currentPath());
+    switch (parsed.action) {
+    case CommandLine::Action::Help:
+        show(argc, argv, CommandLine::helpText(), false);
+        return kSuccess;
+    case CommandLine::Action::Version:
+        show(argc, argv, QStringLiteral("Revelio %1\n").arg(QStringLiteral(REVELIO_VERSION)), false);
+        return kSuccess;
+    case CommandLine::Action::Error: {
+        QString text = QStringLiteral("revelio: %1\n").arg(parsed.error);
+        if (!parsed.hint.isEmpty())
+            text += parsed.hint + QLatin1Char('\n');
+        show(argc, argv, text, true);
+        return kUsage;
+    }
+    case CommandLine::Action::Run:
+        break;
+    }
+    for (const QString &warning : parsed.warnings)
+        report(warning);
+    CommandLine::Request request = parsed.request;
+
     QApplication app(argc, argv);
-    QApplication::setOrganizationName(QStringLiteral("Revelio"));
-    QApplication::setApplicationName(QStringLiteral("Revelio"));
-    QApplication::setApplicationVersion(QStringLiteral(REVELIO_VERSION));
     QApplication::setDesktopFileName(QStringLiteral("io.github.pyprism.Revelio"));
     // Before any setting is read.
-    SettingsIO::usePortableStorage(QCoreApplication::arguments().contains(QStringLiteral("--portable")));
+    SettingsIO::usePortableStorage(request.portable);
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icon/icon.png")));
 
     // Upper bound for one decoded image. Guards against decompression bombs while
@@ -88,145 +279,65 @@ int main(int argc, char *argv[])
     QImageReader::setAllocationLimit(1024);
     initializeMetadata();
 
-    QCommandLineParser parser;
-    parser.addHelpOption();
-    parser.addVersionOption();
-    parser.addOptions({
-        {QStringLiteral("fullscreen"), QStringLiteral("Start in full screen.")},
-        {QStringLiteral("slideshow"), QStringLiteral("Start a slideshow.")},
-        {QStringLiteral("slideshow-interval"), QStringLiteral("Seconds per image."),
-         QStringLiteral("seconds")},
-        {QStringLiteral("fit"), QStringLiteral("Fit images to the window.")},
-        {QStringLiteral("zoom"), QStringLiteral("Initial zoom in percent."),
-         QStringLiteral("percent")},
-        {QStringLiteral("no-preload"), QStringLiteral("Do not preload neighboring images.")},
-        {QStringLiteral("new-window"), QStringLiteral("Do not reuse a running window.")},
-        {QStringLiteral("folder"), QStringLiteral("Open a folder."), QStringLiteral("path")},
-        {QStringLiteral("recursive"), QStringLiteral("Include subfolders.")},
-        {QStringLiteral("portable"),
-         QStringLiteral("Keep settings in a revelio-data folder next to the program.")},
-        {QStringLiteral("sort"),
-         QStringLiteral("name, modified, size, created, dimensions, type or captured."),
-         QStringLiteral("field")}});
-    parser.addPositionalArgument(QStringLiteral("files"),
-                                 QStringLiteral("Images or a folder to open. A single - reads one "
-                                                "image from standard input."),
-                                 QStringLiteral("[files...]"));
-    parser.process(app);
+    // The image from standard input, kept in a private folder while Revelio runs.
+    std::unique_ptr<QTemporaryDir> standardInputFolder;
+    if (request.standardInput) {
+        standardInputFolder = std::make_unique<QTemporaryDir>();
+        const int code = readStandardInput(&request, *standardInputFolder);
+        if (code != kSuccess)
+            return code;
+    }
 
-    QStringList paths;
-    if (parser.isSet(QStringLiteral("folder")))
-        paths << parser.value(QStringLiteral("folder"));
-    else
-        paths = parser.positionalArguments();
-    // "-" is an image on standard input. It is kept in a temporary file while running.
-    QTemporaryFile standardInput;
-    if (paths.contains(QStringLiteral("-"))) {
-        QFile in;
-        if (!in.open(stdin, QIODevice::ReadOnly)) {
-            qCritical("Cannot read standard input.");
-            return 1;
-        }
-        constexpr qint64 kMaximum = 512LL * 1024 * 1024;
-        const QByteArray bytes = in.read(kMaximum);
-        QBuffer buffer;
-        buffer.setData(bytes);
-        buffer.open(QIODevice::ReadOnly);
-        QByteArray format = QImageReader(&buffer).format();
-        if (format.isEmpty())
-            format = ExtraFormats::suffixFromContent(bytes.left(64));
-        if (format.isEmpty()) {
-            // Plain stderr: the logging of some distributions goes to the journal instead.
-            std::fputs("Standard input is not an image Revelio can read.\n", stderr);
-            return 1;
-        }
-        standardInput.setFileTemplate(QDir::temp().filePath(
-            QStringLiteral("revelio-stdin-XXXXXX.") + QString::fromLatin1(format)));
-        if (!standardInput.open() || standardInput.write(bytes) != bytes.size()) {
-            qCritical("Cannot store the image from standard input.");
-            return 1;
-        }
-        standardInput.flush();
-        paths.removeAll(QStringLiteral("-"));
-        paths.prepend(standardInput.fileName());
+    QStringList missing;
+    for (const QString &path : std::as_const(request.paths)) {
+        if (!QFileInfo::exists(path))
+            missing << path;
     }
-    // Web addresses are not files; they are opened (after a question) once the window is up.
-    QStringList urls;
-    for (auto it = paths.begin(); it != paths.end();) {
-        if (it->startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
-            || it->startsWith(QLatin1String("https://"), Qt::CaseInsensitive)) {
-            urls << *it;
-            it = paths.erase(it);
-        } else {
-            ++it;
+    if (!missing.isEmpty()) {
+        const bool nothingElse = missing.size() == request.paths.size() && request.urls.isEmpty()
+                                 && request.standardInputFile.isEmpty();
+        for (const QString &path : std::as_const(missing)) {
+            const QString shown = QDir::toNativeSeparators(path);
+            report(nothingElse ? QStringLiteral("%1: no such file or folder.").arg(shown)
+                               : QStringLiteral("skipping %1: no such file or folder.").arg(shown));
+        }
+        if (nothingElse && g_errorsAreRead)
+            return kFailure;
+        // From a desktop launch nobody reads that: the window shows the error instead.
+        if (!nothingElse) {
+            for (const QString &path : std::as_const(missing))
+                request.paths.removeAll(path);
         }
     }
-    for (QString &path : paths)
-        path = QFileInfo(path).absoluteFilePath(); // a running instance has another cwd
 
     const QSettings settings;
-    const bool single = settings.value("session/singleInstance", false).toBool()
-                        && !parser.isSet(QStringLiteral("new-window"));
-    if (single && sendToRunningInstance(paths + urls))
-        return 0;
+    const bool single = settings.value("session/singleInstance", false).toBool() && !request.newWindow;
+    // An image from standard input lives only as long as this process, so it is never
+    // handed over; and this process then stays out of the running one's way.
+    const bool handOverAllowed = single && request.standardInputFile.isEmpty();
+    Handover handover = Handover::NoAnswer;
+    if (handOverAllowed) {
+        handover = handOver(request);
+        if (handover == Handover::Done)
+            return kSuccess;
+    }
 
     MainWindow window;
     QLocalServer server;
-    if (single)
+    if (handOverAllowed && handover == Handover::NoneRunning)
         listen(server);
-
-    if (parser.isSet(QStringLiteral("no-preload")))
-        window.setPreload(false);
-    if (parser.isSet(QStringLiteral("recursive")))
-        window.setRecursive(true, false);
-    if (parser.isSet(QStringLiteral("sort"))) {
-        const QStringList fields{"name", "modified", "size", "created", "dimensions", "type", "captured"};
-        const int field = int(fields.indexOf(parser.value(QStringLiteral("sort"))));
-        if (field < 0) {
-            qCritical("Unknown sort field.");
-            return 1;
-        }
-        window.setSort(SortKey(field), false);
-    }
     window.show();
-    if (parser.isSet(QStringLiteral("fullscreen")))
-        window.enterFullScreen();
 
-    const bool fit = parser.isSet(QStringLiteral("fit"));
-    if (fit)
-        window.fitForThisRun();
-
+    const bool asked = !request.paths.isEmpty() || !request.urls.isEmpty() || !request.standardInputFile.isEmpty();
     bool restored = false;
-    if (paths.isEmpty() && urls.isEmpty() && settings.value("session/restoreTabs", false).toBool())
+    if (!asked && settings.value("session/restoreTabs", false).toBool())
         restored = window.restoreSession();
-    if (!restored && paths.isEmpty() && urls.isEmpty()
-        && settings.value("session/reopen", false).toBool()) {
+    if (!asked && !restored && settings.value("session/reopen", false).toBool()) {
         const QString last = settings.value("session/last").toString();
         if (QFileInfo::exists(last))
-            paths << last;
+            request.paths << last;
     }
-    window.open(paths);
-    if (!urls.isEmpty())
-        window.openUrl(QUrl(urls.first()));
-
-    const double zoom = parser.value(QStringLiteral("zoom")).toDouble();
-    const int interval = parser.value(QStringLiteral("slideshow-interval")).toInt();
-    const bool slideshow = parser.isSet(QStringLiteral("slideshow"));
-    if (zoom > 0 || slideshow) {
-        // Both need an image, which loads asynchronously.
-        auto *timer = new QTimer(&window);
-        auto *view = window.findChild<ImageView *>();
-        QObject::connect(timer, &QTimer::timeout, &window, [=, &window] {
-            if (!view->hasImage())
-                return;
-            timer->stop();
-            if (zoom > 0 && !fit)
-                window.setZoomPercent(zoom);
-            if (slideshow)
-                window.startSlideshow(interval);
-        });
-        timer->start(50);
-    }
+    window.openRequest(request);
 
     return app.exec();
 }

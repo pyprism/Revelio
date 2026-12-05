@@ -435,7 +435,7 @@ private slots:
         openFolder();
         trigger("last");
         QTRY_VERIFY(view()->hasImage());
-        m_window->startSlideshow(1);
+        m_window->startSlideshow(std::chrono::seconds(1));
         QVERIFY(view()->property("slideshow").toBool());
         QTRY_VERIFY_WITH_TIMEOUT(!view()->property("slideshow").toBool(), 3000);
         QCOMPARE(name(), QStringLiteral("c.png"));

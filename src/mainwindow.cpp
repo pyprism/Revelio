@@ -10,6 +10,7 @@
 #include "tools.h"
 
 #include <climits>
+#include <utility>
 
 #include <QAction>
 #include <QActionGroup>
@@ -189,6 +190,13 @@ MainWindow::MainWindow(QWidget *parent)
     connect(&m_reloadTimer, &QTimer::timeout, this, &MainWindow::reloadShownFile);
     connect(m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_reloadTimer.start(); });
     connect(&m_slideshow, &QTimer::timeout, this, &MainWindow::slideshowStep);
+    m_openFromOutsideTimer.setSingleShot(true);
+    m_openFromOutsideTimer.setInterval(150);
+    connect(&m_openFromOutsideTimer, &QTimer::timeout, this, [this] {
+        CommandLine::Request request;
+        request.paths = std::exchange(m_openedFromOutside, {});
+        openRequest(request);
+    });
     qApp->installEventFilter(this); // macOS "Open With"
 }
 
@@ -215,28 +223,6 @@ MainWindow *MainWindow::target()
             return window;
     }
     return windows().isEmpty() ? nullptr : windows().first();
-}
-
-void MainWindow::openExternally(const QStringList &paths)
-{
-    MainWindow *window = target();
-    if (!window)
-        return;
-    QStringList files;
-    QUrl remote;
-    for (const QString &path : paths) {
-        if (path.startsWith(QLatin1String("http://"), Qt::CaseInsensitive)
-            || path.startsWith(QLatin1String("https://"), Qt::CaseInsensitive))
-            remote = QUrl(path);
-        else
-            files << path;
-    }
-    window->open(files);
-    window->show();
-    window->raise();
-    window->activateWindow();
-    if (!remote.isEmpty())
-        window->openUrl(remote);
 }
 
 //  setup
@@ -574,10 +560,8 @@ void MainWindow::createActions()
         connect(action, &QAction::toggled, this, changed);
         return action;
     };
-    toggle(sortMenu, tr("Descending"), m_options.descending, [this](bool on) {
-        m_options.descending = on;
-        resort();
-    });
+    m_descendingAction = toggle(sortMenu, tr("Descending"), m_options.descending,
+                                [this](bool on) { setDescending(on); });
     m_recursiveAction = toggle(view, tr("Include Subfolders"), m_options.recursive,
                                [this](bool on) { setRecursive(on); });
     toggle(view, tr("Show Hidden Files"), m_options.hidden, [this](bool on) {
@@ -812,6 +796,7 @@ void MainWindow::scan(const QString &directory, const QString &current)
                 showCurrent();
             else
                 updateStatus();
+            startSlideshowWhenReady();
         }, Qt::QueuedConnection);
     });
 }
@@ -867,6 +852,16 @@ void MainWindow::setSort(SortKey key, bool remember)
 {
     m_options.key = key;
     m_sortActions.at(int(key))->setChecked(true);
+    resort(remember);
+}
+
+void MainWindow::setDescending(bool descending, bool remember)
+{
+    m_options.descending = descending;
+    {
+        const QSignalBlocker blocker(m_descendingAction);
+        m_descendingAction->setChecked(descending);
+    }
     resort(remember);
 }
 
@@ -1500,13 +1495,13 @@ void MainWindow::print()
 
 // ---------------------------------------------------------------- slideshow and tools
 
-void MainWindow::startSlideshow(int intervalSeconds)
+void MainWindow::startSlideshow(std::chrono::milliseconds interval)
 {
     if (m_playlist.isEmpty())
         return;
     const QSettings settings;
-    const int seconds = intervalSeconds > 0 ? intervalSeconds
-                                            : settings.value("slideshow/interval", 5).toInt();
+    const int milliseconds = interval.count() > 0 ? int(interval.count())
+                                                  : settings.value("slideshow/interval", 5).toInt() * 1000;
     m_view->setProperty("slideshow", true);
     m_view->setTransitions(settings.value("slideshow/fade", false).toBool() && !m_powerSaving);
     if (settings.value("slideshow/fullScreen", true).toBool() && !isFullScreen()) {
@@ -1515,7 +1510,16 @@ void MainWindow::startSlideshow(int intervalSeconds)
     }
     if (isFullScreen())
         m_view->setCursor(Qt::BlankCursor);
-    m_slideshow.start(seconds * 1000);
+    m_slideshow.start(milliseconds);
+}
+
+void MainWindow::startSlideshowWhenReady()
+{
+    if (!m_slideshowWhenReady || (m_scanPending && !m_directory.isEmpty()))
+        return; // the folder's images are not known yet
+    const std::chrono::milliseconds interval = *m_slideshowWhenReady;
+    m_slideshowWhenReady.reset();
+    startSlideshow(interval);
 }
 
 void MainWindow::stopSlideshow()
@@ -1602,8 +1606,19 @@ void MainWindow::enterFullScreen()
 
 void MainWindow::fitForThisRun()
 {
+    setViewForThisRun(ImageView::Fit::Window);
+}
+
+void MainWindow::setViewForThisRun(ImageView::Fit fit, double zoomPercent)
+{
     m_fitForThisRun = true;
-    m_view->setDefaultView(ImageView::Fit::Window);
+    m_view->setDefaultView(fit, zoomPercent);
+    if (!m_view->hasImage())
+        return; // the next image is shown this way
+    if (zoomPercent > 0.0)
+        m_view->setZoomPercent(zoomPercent);
+    else
+        m_view->setFitMode(fit);
 }
 
 void MainWindow::setZoomPercent(double percent)
@@ -1653,7 +1668,8 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     if (event->type() == QEvent::FileOpen && target() == this) {
         const QString path = static_cast<QFileOpenEvent *>(event)->file();
         if (!path.isEmpty()) {
-            open({path});
+            m_openedFromOutside << path;
+            m_openFromOutsideTimer.start();
             return true;
         }
     }
@@ -1696,7 +1712,9 @@ void MainWindow::dropEvent(QDropEvent *event)
         QTimer::singleShot(0, this, [this, remote] { openUrl(remote); });
         return;
     }
-    open(paths);
+    CommandLine::Request request;
+    request.paths = paths;
+    openRequest(request);
 }
 
 void MainWindow::contextMenuEvent(QContextMenuEvent *event)

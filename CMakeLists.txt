@@ -17,6 +17,7 @@ qt_standard_project_setup()
 qt_add_library(revelio_core STATIC
     src/animator.cpp src/animator.h
     src/batch.cpp src/batch.h
+    src/commandline.cpp src/commandline.h
     src/contactsheet.cpp src/contactsheet.h
     src/dialogs.cpp src/dialogs.h
     src/extraformats.cpp src/extraformats.h
@@ -30,6 +31,7 @@ qt_add_library(revelio_core STATIC
     src/mainwindow.cpp src/mainwindow.h
     src/mainwindow_browse.cpp
     src/mainwindow_batch.cpp
+    src/mainwindow_launch.cpp
     src/mainwindow_tabs.cpp
     src/mainwindow_url.cpp
     src/mainwindow_view.cpp
@@ -88,6 +90,9 @@ message(STATUS "More image formats: AVIF=${libavif_FOUND} JXL=${LIBJXL_FOUND} EX
 qt_add_executable(revelio src/main.cpp)
 target_compile_definitions(revelio PRIVATE REVELIO_VERSION="${REVELIO_VERSION_TEXT}")
 target_link_libraries(revelio PRIVATE revelio_core)
+if(WIN32)
+    target_link_libraries(revelio PRIVATE shell32) # CommandLineToArgvW
+endif()
 qt_add_resources(revelio app_icon PREFIX "/" FILES icon/icon.png)
 
 include(CTest)
