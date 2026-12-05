@@ -117,6 +117,14 @@ private slots:
         QVERIFY(process.waitForFinished(15000));
         QCOMPARE(process.exitCode(), 1);
         QVERIFY(QString::fromUtf8(process.readAllStandardError()).contains("missing.png: no such file"));
+        // Without a display as well.
+        QProcessEnvironment headless = env;
+        headless.insert("QT_QPA_PLATFORM", "no-such-platform");
+        process.setProcessEnvironment(headless);
+        process.start(REVELIO_EXE, {home.filePath("missing.png")});
+        QVERIFY(process.waitForFinished(15000));
+        QCOMPARE(process.exitCode(), 1);
+        process.setProcessEnvironment(env);
 
         // Something else to open: a warning, and the window.
         QFile image(home.filePath("a.png"));

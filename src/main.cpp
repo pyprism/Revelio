@@ -140,10 +140,6 @@ bool standardInputIsTerminal()
 // Stores the image on standard input in `folder`, for the window to open.
 int readStandardInput(CommandLine::Request *request, const QTemporaryDir &folder)
 {
-    if (standardInputIsTerminal()) {
-        report(QStringLiteral("nothing is piped to standard input. Example: cat a.png | revelio -"));
-        return kUsage;
-    }
     constexpr qint64 kMaximum = 512LL * 1024 * 1024;
     QByteArray bytes;
     char chunk[1 << 16];
@@ -268,6 +264,34 @@ int main(int argc, char *argv[])
         report(warning);
     CommandLine::Request request = parsed.request;
 
+    // Before the GUI too: a missing file is reported from a terminal without a display.
+    QStringList missing;
+    for (const QString &path : std::as_const(request.paths)) {
+        if (!QFileInfo::exists(path))
+            missing << path;
+    }
+    if (!missing.isEmpty()) {
+        const bool nothingElse = missing.size() == request.paths.size() && request.urls.isEmpty()
+                                 && !request.standardInput;
+        for (const QString &path : std::as_const(missing)) {
+            const QString shown = QDir::toNativeSeparators(path);
+            report(nothingElse ? QStringLiteral("%1: no such file or folder.").arg(shown)
+                               : QStringLiteral("skipping %1: no such file or folder.").arg(shown));
+        }
+        if (nothingElse && g_errorsAreRead)
+            return kFailure;
+        // From a desktop launch nobody reads that: the window shows the error instead.
+        if (!nothingElse) {
+            for (const QString &path : std::as_const(missing))
+                request.paths.removeAll(path);
+        }
+    }
+
+    if (request.standardInput && standardInputIsTerminal()) {
+        report(QStringLiteral("nothing is piped to standard input. Example: cat a.png | revelio -"));
+        return kUsage;
+    }
+
     QApplication app(argc, argv);
     QApplication::setDesktopFileName(QStringLiteral("io.github.pyprism.Revelio"));
     // Before any setting is read.
@@ -286,28 +310,6 @@ int main(int argc, char *argv[])
         const int code = readStandardInput(&request, *standardInputFolder);
         if (code != kSuccess)
             return code;
-    }
-
-    QStringList missing;
-    for (const QString &path : std::as_const(request.paths)) {
-        if (!QFileInfo::exists(path))
-            missing << path;
-    }
-    if (!missing.isEmpty()) {
-        const bool nothingElse = missing.size() == request.paths.size() && request.urls.isEmpty()
-                                 && request.standardInputFile.isEmpty();
-        for (const QString &path : std::as_const(missing)) {
-            const QString shown = QDir::toNativeSeparators(path);
-            report(nothingElse ? QStringLiteral("%1: no such file or folder.").arg(shown)
-                               : QStringLiteral("skipping %1: no such file or folder.").arg(shown));
-        }
-        if (nothingElse && g_errorsAreRead)
-            return kFailure;
-        // From a desktop launch nobody reads that: the window shows the error instead.
-        if (!nothingElse) {
-            for (const QString &path : std::as_const(missing))
-                request.paths.removeAll(path);
-        }
     }
 
     const QSettings settings;
