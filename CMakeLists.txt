@@ -17,6 +17,7 @@ qt_standard_project_setup()
 qt_add_library(revelio_core STATIC
     src/animator.cpp src/animator.h
     src/batch.cpp src/batch.h
+    src/clitool.cpp src/clitool.h
     src/commandline.cpp src/commandline.h
     src/contactsheet.cpp src/contactsheet.h
     src/dialogs.cpp src/dialogs.h
@@ -120,6 +121,9 @@ if(APPLE)
     endif()
     set_source_files_properties(icon/icon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_sources(revelio PRIVATE icon/icon.icns)
+    # The revelio command for terminals; Help > Install Command Line Tool links it.
+    set_source_files_properties(packaging/macos/revelio PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(revelio PRIVATE packaging/macos/revelio)
     set_target_properties(revelio PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/packaging/Info.plist.in
@@ -147,6 +151,12 @@ elseif(WIN32)
     set_target_properties(revelio PROPERTIES WIN32_EXECUTABLE TRUE)
     target_sources(revelio PRIVATE packaging/revelio.rc)
     install(TARGETS revelio RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    # revelio.com, the command for terminals: it runs revelio.exe and waits for its answer.
+    add_executable(revelio-launcher packaging/windows/launcher.cpp)
+    set_target_properties(revelio-launcher PROPERTIES
+        OUTPUT_NAME revelio SUFFIX .com PDB_NAME revelio-launcher
+        MSVC_RUNTIME_LIBRARY MultiThreaded) # no runtime libraries of its own to find
+    install(TARGETS revelio-launcher RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(FILES LICENSE README.md packaging/THIRD-PARTY.md DESTINATION .)
     install(DIRECTORY packaging/licenses DESTINATION .)
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -214,6 +224,10 @@ foreach(_var _nsis_install _nsis_uninstall)
     string(REPLACE "\"" "\\\"" ${_var} "${${_var}}")
 endforeach()
 set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "${_nsis_install}")
+# Offer to put the bin folder (with revelio.com) on the PATH; packaging/windows holds the
+# options page, on which adding it for the current user is chosen beforehand.
+set(CPACK_NSIS_MODIFY_PATH ON)
+list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows")
 set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS "${_nsis_uninstall}")
 
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)

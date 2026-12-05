@@ -3,6 +3,7 @@
 
 #include "mainwindow.h"
 
+#include "clitool.h"
 #include "dialogs.h"
 #include "extraformats.h"
 #include "fileops.h"
@@ -643,6 +644,11 @@ void MainWindow::createActions()
 
     command(help, "commands", tr("&Find Command…"), {K(Qt::CTRL | Qt::SHIFT | Qt::Key_P)},
             [this] { findCommand(); });
+    if (!CommandLineTool::target().isEmpty()) { // where no installer provides the command
+        command(help, "commandLineTool", tr("Install Command Line Tool…"), {},
+                [this] { installCommandLineTool(); })
+            ->setMenuRole(QAction::ApplicationSpecificRole);
+    }
     command(help, "about", tr("&About Revelio"), {}, [this] { about(); })
         ->setMenuRole(QAction::AboutRole);
 

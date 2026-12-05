@@ -6,7 +6,11 @@
 
 #include "mainwindow.h"
 
+#include "clitool.h"
+
+#include <QDir>
 #include <QFileInfo>
+#include <QMessageBox>
 #include <QUrl>
 
 #include <functional>
@@ -106,4 +110,32 @@ void MainWindow::openRequest(const CommandLine::Request &request)
         m_slideshowWhenReady = std::chrono::milliseconds(request.intervalMs);
         startSlideshowWhenReady();
     }
+}
+
+void MainWindow::installCommandLineTool()
+{
+    const QString title = tr("Command Line Tool");
+    const QString link = QDir::toNativeSeparators(CommandLineTool::link());
+    if (!CommandLineTool::isInstalled()
+        && QMessageBox::question(this, title,
+                                 tr("Install the revelio command as %1, so that Revelio can be started "
+                                    "from a terminal?\n\nYou may be asked for an administrator's password.")
+                                     .arg(link))
+               != QMessageBox::Yes)
+        return;
+    if (!CommandLineTool::isInstalled()) {
+        const QString error = CommandLineTool::install();
+        if (!error.isEmpty()) {
+            QMessageBox::warning(this, title, error);
+            return;
+        }
+    }
+    QString text = tr("The revelio command is installed as %1. In a new terminal window, "
+                      "type revelio --help to see what it can do.").arg(link);
+    if (!CommandLineTool::linkFolderIsOnPath())
+        text += QStringLiteral("\n\n")
+                + tr("%1 is not on your PATH yet. Add it in your shell's settings, or log in again "
+                     "if your system adds it when it exists.")
+                      .arg(QDir::toNativeSeparators(QFileInfo(CommandLineTool::link()).absolutePath()));
+    QMessageBox::information(this, title, text);
 }

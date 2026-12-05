@@ -122,6 +122,7 @@ private:
     static void scheduleSessionSave(bool cancel = false);
     void restoreTabs(const QJsonObject &window);
     void downloadFinished(QNetworkReply *reply, const QUrl &url);
+    void installCommandLineTool();
     void createViewExtras(QMenu *view, QMenu *animation);
     void createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu *go, QMenu *favorites,
                             QMenu *tools);
