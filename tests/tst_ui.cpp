@@ -566,6 +566,67 @@ private slots:
         QVERIFY(note->text().isEmpty());
     }
 
+    // ------------------------------------------------------------ look
+
+    void imagesFadeIntoEachOtherUnlessSavingPower()
+    {
+        MainWindow window;
+        window.show();
+        openFolder(window);
+        QVERIFY(view(window)->transitions());
+        action(window, QStringLiteral("next"))->trigger();
+        QVERIFY(view(window)->hasImage()); // the last image stays until the next one is ready
+        QTRY_COMPARE(status(window).left(6), QStringLiteral("2 of 3"));
+        QSettings().setValue("memory/power", true);
+        QMetaObject::invokeMethod(&window, "applySettings", Qt::DirectConnection);
+        QVERIFY(!view(window)->transitions());
+        action(window, QStringLiteral("next"))->trigger();
+        QVERIFY(!view(window)->hasImage()); // freed before the next one loads
+        QSettings().setValue("memory/power", false);
+        QSettings().setValue("view/fade", false);
+        QMetaObject::invokeMethod(&window, "applySettings", Qt::DirectConnection);
+        QVERIFY(!view(window)->transitions());
+    }
+
+    void openingFromTheStartScreenDoesNotFlicker()
+    {
+        MainWindow window;
+        window.show();
+        auto *start = window.findChild<StartScreen *>();
+        QTRY_VERIFY(start->isVisible());
+        QVERIFY(!window.statusBar()->isVisibleTo(&window));
+        // Watch the start screen from the moment of opening until the image is shown.
+        bool startCameBack = false;
+        QTimer watch;
+        connect(&watch, &QTimer::timeout, &window, [&] { startCameBack |= start->isVisible(); });
+        window.open({m_dir.filePath(QStringLiteral("b.png"))});
+        QVERIFY(!start->isVisible());
+        watch.start(2);
+        QTRY_VERIFY(view(window)->hasImage());
+        QTest::qWait(100);
+        watch.stop();
+        QVERIFY(!startCameBack);
+        QVERIFY(window.statusBar()->isVisibleTo(&window));
+    }
+
+    void theThemeFollowsAChangeOfColors()
+    {
+        MainWindow window;
+        const QPalette original = QApplication::palette();
+        QPalette dark = original;
+        dark.setColor(QPalette::Window, QColor(30, 30, 30));
+        dark.setColor(QPalette::WindowText, QColor(230, 230, 230));
+        QApplication::setPalette(dark);
+        QTRY_VERIFY(qApp->styleSheet().contains(QStringLiteral("rgba(30, 30, 30, 255)")));
+        QPalette light = original;
+        light.setColor(QPalette::Window, QColor(240, 240, 240));
+        light.setColor(QPalette::WindowText, QColor(20, 20, 20));
+        QApplication::setPalette(light);
+        QTRY_VERIFY(qApp->styleSheet().contains(QStringLiteral("rgba(240, 240, 240, 255)")));
+        QVERIFY(!qApp->styleSheet().contains(QStringLiteral("rgba(30, 30, 30, 255)")));
+        QApplication::setPalette(original);
+    }
+
     // ------------------------------------------------------------ canvas marks
 
     void slowLoadsShowABusyLineQuickOnesNothing()
