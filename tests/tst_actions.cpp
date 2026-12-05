@@ -207,7 +207,7 @@ private slots:
         bool shown = false;
         const auto labels = m_window->statusBar()->findChildren<QLabel *>();
         for (QLabel *label : labels)
-            shown |= label->text().startsWith("x 10  y 20   R 255 G 0 B 0 A 255   #ff0000");
+            shown |= label->text().startsWith("x 10, y 20   #ff0000   rgb(255, 0, 0)");
         QVERIFY(shown);
         trigger("copyColor");
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("#ff0000"));

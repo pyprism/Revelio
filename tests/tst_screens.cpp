@@ -119,6 +119,11 @@ private slots:
             QTest::mouseMove(view, view->rect().center() + QPoint(10, 10));
             save(window, theme + QStringLiteral("03-controls"));
 
+            QTest::mouseMove(window.findChild<ImageView *>(), QPoint(300, 200));
+            QTest::mouseMove(window.findChild<ImageView *>(), QPoint(310, 210));
+            trigger(window, QStringLiteral("copyColor"));
+            save(window, theme + QStringLiteral("10-pixel"));
+
             window.notify(QStringLiteral("Copied"));
             save(window, theme + QStringLiteral("04-message"));
 

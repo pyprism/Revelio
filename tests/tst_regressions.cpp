@@ -197,7 +197,8 @@ private slots:
         QVERIFY(label);
         emit view(window)->pixelHovered(QPoint(1, 2), QColor(255, 0, 0));
         QVERIFY(label->text().contains("#ff0000"));
-        QVERIFY(label->text().contains("H 0° S 100% L 50%"));
+        QVERIFY(label->text().contains("rgb(255, 0, 0)"));
+        QVERIFY(label->text().contains("hsl(0, 100%, 50%)"));
         QVERIFY(label->text().contains("≈ red"));
         emit view(window)->pixelHovered(QPoint(1, 2), QColor(250, 140, 5));
         QVERIFY(label->text().contains("≈ darkorange"));

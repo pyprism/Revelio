@@ -160,15 +160,55 @@ private slots:
         openFolder(window);
         const QString facts = window.statusBar()->findChild<QLabel *>(QStringLiteral("fileInfo"))->text();
         QVERIFY2(facts.contains(QStringLiteral("a.png")) && facts.contains(QStringLiteral("20 × 20")), qPrintable(facts));
-        // The pixel readout is for close inspection only.
+        // The pixel readout comes with the pointer on the image.
         auto *pixel = window.statusBar()->findChild<QLabel *>(QStringLiteral("pixel"));
         QVERIFY(!pixel->isVisible());
-        action(window, QStringLiteral("information"))->trigger();
-        QTRY_VERIFY(pixel->isVisible());
+        QTest::mouseMove(view(window), view(window)->rect().center() - QPoint(3, 3));
+        QTest::mouseMove(view(window), view(window)->rect().center()); // a move, wherever the pointer was
+        QTRY_VERIFY2(pixel->isVisible(), qPrintable(pixel->text() + " / " + QString::number(view(window)->width())));
         // The info line can go.
         action(window, QStringLiteral("infoLine"))->trigger();
         QVERIFY(!window.statusBar()->isVisible());
         QVERIFY(!QSettings().value("ui/infoLine").toBool());
+    }
+
+    void colorsCopyInTheFormatsPeoplePaste()
+    {
+        MainWindow window;
+        window.show();
+        openFolder(window);
+        auto *pixel = window.statusBar()->findChild<QLabel *>(QStringLiteral("pixel"));
+        QAction *copy = action(window, QStringLiteral("copyColor"));
+        copy->trigger();
+        QCOMPARE(window.findChild<Toast *>()->text(), QStringLiteral("Point at the image to pick a color"));
+        emit view(window)->pixelHovered(QPoint(3, 4), QColor(0, 128, 0));
+        QVERIFY2(pixel->text().contains(QStringLiteral("#008000   rgb(0, 128, 0)   hsl(120, 100%, 25%)")),
+                 qPrintable(pixel->text()));
+        // C copies hex; again, RGB, then HSL, then hex once more.
+        const QStringList expected{"#008000", "rgb(0, 128, 0)", "hsl(120, 100%, 25%)", "#008000"};
+        for (const QString &text : expected) {
+            copy->trigger();
+            QCOMPARE(QApplication::clipboard()->text(), text);
+        }
+        QVERIFY(window.findChild<Toast *>()->text().startsWith(QStringLiteral("Copied #008000")));
+        // Another pixel starts again at hex.
+        emit view(window)->pixelHovered(QPoint(5, 5), QColor(255, 0, 0, 128));
+        copy->trigger();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("#ff000080"));
+        action(window, QStringLiteral("copyColorRgb"))->trigger();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("rgba(255, 0, 0, 0.5)"));
+        action(window, QStringLiteral("copyPixelPosition"))->trigger();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("5, 5"));
+        // Off the image the pixel stays, so the readout can be clicked to copy.
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(view(window), &leave);
+        QVERIFY(pixel->text().contains(QStringLiteral("x 5, y 5")));
+        QTest::mouseClick(window.statusBar()->findChild<QWidget *>(QStringLiteral("pixelReadout")), Qt::LeftButton);
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("#ff000080"));
+        // The next image forgets it.
+        action(window, QStringLiteral("next"))->trigger();
+        QTRY_COMPARE(status(window).left(6), QStringLiteral("2 of 3"));
+        QTRY_VERIFY(pixel->text().isEmpty());
     }
 
     // ------------------------------------------------------------ start screen
