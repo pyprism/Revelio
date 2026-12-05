@@ -45,6 +45,8 @@ const QList<Option> &options()
         {{"slideshow-interval"}, "seconds", {}, {}},
         {{"folder"}, "path", {}, {}},
         {{"help-all"}, {}, {}, {}},
+        // What Windows' "Open" verb passes, one process per selected file.
+        {{"gather"}, {}, {}, {}},
     };
     return list;
 }
@@ -261,6 +263,7 @@ Result parse(const QStringList &arguments, const QString &workingDirectory)
     request.noPreload = parser.isSet(QStringLiteral("no-preload"));
     request.newWindow = parser.isSet(QStringLiteral("new-window"));
     request.portable = parser.isSet(QStringLiteral("portable"));
+    request.gather = parser.isSet(QStringLiteral("gather"));
 
     if (parser.isSet(QStringLiteral("zoom"))) {
         const QString given = parser.value(QStringLiteral("zoom"));

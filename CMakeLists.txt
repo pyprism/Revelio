@@ -209,7 +209,7 @@ set(_associations jpg jpeg png gif bmp webp tif tiff ico svg)
 set(_nsis_install [=[
 WriteRegStr HKLM "Software\Classes\Revelio.Image" "" "Revelio image"
 WriteRegStr HKLM "Software\Classes\Revelio.Image\DefaultIcon" "" "$INSTDIR\bin\revelio.exe,0"
-WriteRegStr HKLM "Software\Classes\Revelio.Image\shell\open\command" "" '"$INSTDIR\bin\revelio.exe" "%1"'
+WriteRegStr HKLM "Software\Classes\Revelio.Image\shell\open\command" "" '"$INSTDIR\bin\revelio.exe" --gather "%1"'
 WriteRegStr HKLM "Software\Revelio\Capabilities" "ApplicationName" "Revelio"
 WriteRegStr HKLM "Software\Revelio\Capabilities" "ApplicationDescription" "Lightweight image viewer"
 WriteRegStr HKLM "Software\RegisteredApplications" "Revelio" "Software\Revelio\Capabilities"

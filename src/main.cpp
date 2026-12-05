@@ -14,16 +14,23 @@
 #include <QFileInfo>
 #include <QIcon>
 #include <QImageReader>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QJsonArray>
 #include <QJsonDocument>
+#include <QLockFile>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMessageBox>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QThread>
+#include <QTimer>
 
 #include <cstdio>
 #include <memory>
+#include <optional>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -170,10 +177,10 @@ int readStandardInput(CommandLine::Request *request, const QTemporaryDir &folder
     return kSuccess;
 }
 
-QString serverName()
+// A local socket (or, on Windows, pipe) name of this user's.
+QString localName(const QString &prefix)
 {
-    // One server per user. "2": requests are JSON; an older running copy is not asked.
-    const QString name = QStringLiteral("revelio-2-%1").arg(qHash(QDir::homePath(), size_t(0)));
+    const QString name = QStringLiteral("%1-%2").arg(prefix).arg(qHash(QDir::homePath(), size_t(0)));
 #if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
     // Not in the shared /tmp, where another user could take the name first, but in the
     // runtime folder only this user can enter. Without one there is no single instance.
@@ -182,6 +189,76 @@ QString serverName()
 #else
     return name; // macOS: in the user's own temporary folder. Windows: a named pipe.
 #endif
+}
+
+QString serverName()
+{
+    // One server per user. "2": requests are JSON; an older running copy is not asked.
+    return localName(QStringLiteral("revelio-2"));
+}
+
+// Windows' Explorer starts one Revelio per selected file. Those started together gather
+// in the first one, which opens them as one list. Returns the files to open, or nothing
+// if they were handed to the first one.
+std::optional<QStringList> gather(const QStringList &paths)
+{
+    const QString name = localName(QStringLiteral("revelio-gather"));
+    if (name.isEmpty())
+        return paths;
+    QLockFile lock((QDir::isAbsolutePath(name) ? name : QDir::temp().filePath(name)) + QStringLiteral(".lock"));
+    if (!lock.tryLock(0)) {
+        // Another one leads; it may not be listening yet.
+        QElapsedTimer waited;
+        waited.start();
+        while (waited.elapsed() < 2000) {
+            QLocalSocket socket;
+            socket.connectToServer(name);
+            if (socket.waitForConnected(200)) {
+                socket.write(QJsonDocument(QJsonArray::fromStringList(paths)).toJson(QJsonDocument::Compact));
+                socket.disconnectFromServer();
+                if (socket.state() != QLocalSocket::UnconnectedState)
+                    socket.waitForDisconnected(2000);
+                return std::nullopt;
+            }
+            QThread::msleep(50);
+        }
+        return paths; // nobody answered: open them here
+    }
+
+    QLocalServer server;
+    server.setSocketOptions(QLocalServer::UserAccessOption);
+    QLocalServer::removeServer(name); // the lock is ours, so nothing answers on it
+    if (!server.listen(name))
+        return paths;
+    QStringList all = paths;
+    QEventLoop loop;
+    QTimer quiet; // half a second without a newcomer ends the gathering
+    quiet.setSingleShot(true);
+    quiet.setInterval(500);
+    QObject::connect(&quiet, &QTimer::timeout, &loop, &QEventLoop::quit);
+    QTimer::singleShot(3000, &loop, &QEventLoop::quit); // three seconds at most
+    QObject::connect(&server, &QLocalServer::newConnection, &loop, [&] {
+        while (QLocalSocket *socket = server.nextPendingConnection()) {
+            auto receive = [&all, &quiet, socket] {
+                const QJsonArray array = QJsonDocument::fromJson(socket->readAll()).array();
+                for (const QJsonValue &value : array) {
+                    const QString path = value.toString();
+                    if (QDir::isAbsolutePath(path) && !all.contains(path))
+                        all << path;
+                }
+                quiet.start();
+                socket->deleteLater();
+            };
+            if (socket->state() == QLocalSocket::UnconnectedState)
+                receive();
+            else
+                QObject::connect(socket, &QLocalSocket::disconnected, &loop, receive);
+        }
+    });
+    quiet.start();
+    loop.exec();
+    server.close();
+    return all;
 }
 
 enum class Handover { Done, NoneRunning, NoAnswer };
@@ -337,6 +414,16 @@ int main(int argc, char *argv[])
     }
 
     const QSettings settings;
+    if (request.gather && !request.paths.isEmpty()) {
+        const std::optional<QStringList> gathered = gather(request.paths);
+        if (!gathered)
+            return kSuccess; // the first one opens it
+        request.paths = *gathered;
+        // Explorer's order is no order: the saved one is used.
+        if (request.paths.size() > 1)
+            Playlist::sort(request.paths, SortKey(qBound(0, settings.value("sort/key").toInt(), 6)),
+                           settings.value("sort/descending").toBool());
+    }
     const bool single = settings.value("session/singleInstance", false).toBool() && !request.newWindow;
     // An image from standard input lives only as long as this process, so it is never
     // handed over; and this process then stays out of the running one's way.

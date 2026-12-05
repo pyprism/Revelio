@@ -35,6 +35,9 @@ struct Request
     bool noPreload = false;
     bool newWindow = false;
     bool portable = false;
+    // Started by a file manager for one of several selected files: those started
+    // together are opened together. Never handed to another instance as such.
+    bool gather = false;
 
     // For a running window: everything except what only this process can use.
     QJsonObject toJson() const;

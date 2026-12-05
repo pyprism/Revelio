@@ -9,6 +9,9 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <memory>
+#include <vector>
+
 // The real program, started as a user would start it.
 class CliTest : public QObject
 {
@@ -245,6 +248,43 @@ private slots:
         QCOMPARE(process.exitCode(), 2); // passed on
         QVERIFY(QString::fromUtf8(process.readAllStandardError()).contains("Did you mean \"name\"?"));
 #endif
+    }
+
+    // Explorer starts one process per selected file; they gather in one window.
+    void filesOpenedTogetherFromAFileManagerShareAWindow()
+    {
+        QTemporaryDir home, runtime;
+        QProcessEnvironment env = environment(home.path());
+        env.insert("XDG_RUNTIME_DIR", runtime.path());
+        std::vector<std::unique_ptr<QProcess>> processes;
+        for (const char *name : {"a.png", "b.png", "c.png"}) {
+            QFile image(home.filePath(QString::fromLatin1(name)));
+            QVERIFY(image.open(QIODevice::WriteOnly));
+            image.write(png());
+            image.close();
+            auto process = std::make_unique<QProcess>();
+            process->setProcessEnvironment(env);
+            process->start(REVELIO_EXE, {"--gather", image.fileName()});
+            processes.push_back(std::move(process));
+        }
+        auto running = [&processes] {
+            int count = 0;
+            for (const auto &process : processes)
+                count += process->state() == QProcess::Running ? 1 : 0;
+            return count;
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(running(), 1, 15000);
+        QTest::qWait(1000); // and it stays: the one window
+        QCOMPARE(running(), 1);
+        for (const auto &process : processes) {
+            if (process->state() == QProcess::Running) {
+                process->kill();
+                process->waitForFinished(5000);
+            } else {
+                QCOMPARE(process->exitStatus(), QProcess::NormalExit);
+                QCOMPARE(process->exitCode(), 0);
+            }
+        }
     }
 
     void singleInstanceListensInThePrivateRuntimeFolder()

@@ -221,7 +221,9 @@ private slots:
             bool takesValue = false;
             QVERIFY2(!isQtOption(QStringLiteral("--") + name, &takesValue), qPrintable(name));
         }
-        for (const QString &hidden : {"--fit", "--slideshow-interval", "--folder"})
+        QVERIFY(run({"--gather", "a.png"}).request.gather);
+        QVERIFY(!Request::fromJson(run({"--gather", "a.png"}).request.toJson())->gather); // never handed on
+        for (const QString &hidden : {"--fit", "--slideshow-interval", "--folder", "--gather"})
             QVERIFY2(!help.contains(hidden + QLatin1Char(' ')), qPrintable(hidden));
         QVERIFY(help.contains("Examples:"));
     }
