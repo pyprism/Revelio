@@ -189,6 +189,30 @@ private slots:
 #endif
     }
 
+    void i60_closingTheWindowDuringABatchRenameIsSafe()
+    {
+        QTemporaryDir dir;
+        for (const char *name : {"a.png", "b.png", "c.png"}) {
+            QImage image(4, 4, QImage::Format_RGB32);
+            image.fill(Qt::red);
+            QVERIFY(image.save(dir.filePath(QString::fromLatin1(name))));
+        }
+        {
+            MainWindow window;
+            window.show();
+            window.open({dir.filePath("a.png")});
+            QTRY_VERIFY(view(window)->hasImage());
+            window.findChild<QAction *>("selectAll")->trigger();
+            answer<QInputDialog>(1500, [](QInputDialog *dialog) {
+                dialog->setTextValue("renamed_{n}");
+                dialog->accept();
+            });
+            window.findChild<QAction *>("batchRename")->trigger();
+        } // closed while the renames may still be under way
+        QTest::qWait(300); // their result arrives for a window that is gone
+        QVERIFY(QFile::exists(dir.filePath("renamed_003.png")) || QFile::exists(dir.filePath("c.png")));
+    }
+
     void i43_hoveredColorShowsReadableName()
     {
         MainWindow window;

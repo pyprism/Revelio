@@ -205,7 +205,7 @@ MainWindow::~MainWindow()
         disconnect(m_metadataDock, nullptr, this, nullptr);
     m_controls = nullptr;
     m_cancelTools = true;
-    for (QThreadPool *pool : {&m_scanPool, &m_decodePool, &m_toolPool, &m_thumbPool}) {
+    for (QThreadPool *pool : {&m_scanPool, &m_decodePool, &m_toolPool, &m_filePool, &m_thumbPool}) {
         pool->clear();
         pool->waitForDone();
     }

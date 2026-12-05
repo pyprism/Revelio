@@ -889,8 +889,9 @@ private slots:
             dialog->accept();
         });
         trigger(window, "batchRename");
-        QTRY_VERIFY(QFile::exists(dir.filePath("holiday_001.png")));
-        QVERIFY(QFile::exists(dir.filePath("holiday_003.png")));
+        // The renames run on a thread of their own: wait for the last one.
+        QTRY_VERIFY(QFile::exists(dir.filePath("holiday_003.png")));
+        QVERIFY(QFile::exists(dir.filePath("holiday_001.png")));
         QVERIFY(!QFile::exists(dir.filePath("a.png")));
         QAction *undo = window.findChild<QAction *>("undoFile");
         QTRY_VERIFY(undo->isEnabled());
