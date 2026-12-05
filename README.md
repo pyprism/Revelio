@@ -97,6 +97,24 @@ The Windows, macOS and AppImage packages bundle Qt 6.10 or newer and do not read
 The `.deb` and `.rpm` packages use the distribution's Qt, so the theme setting is unavailable where
 that Qt predates 6.8 (Ubuntu 24.04, for example).
 
+### The `revelio` command
+
+| Package | How the command gets on your PATH |
+|---|---|
+| `.deb`, `.rpm` | Installed as `/usr/bin/revelio` |
+| AppImage | **Help > Install Command Line Tool** links `~/.local/bin/revelio` to the AppImage |
+| macOS | **Revelio > Install Command Line Tool** links `/usr/local/bin/revelio` into the app, after asking for an administrator's password |
+| Windows | The installer adds Revelio to the PATH for the current user (you can change this on its PATH page). Open a new terminal afterwards |
+
+On macOS the link can also be made by hand:
+
+```bash
+sudo ln -sf /Applications/Revelio.app/Contents/Resources/revelio /usr/local/bin/revelio
+```
+
+On Windows, typing `revelio` runs `revelio.com`, a small command that starts Revelio and waits
+for its help, messages and exit status, then returns once the window is open.
+
 ### Unsigned builds
 
 Release packages, including the Linux ones, are not signed with a developer certificate.
