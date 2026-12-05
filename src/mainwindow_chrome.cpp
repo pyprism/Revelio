@@ -17,7 +17,9 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QDockWidget>
+#include <QDateTime>
 #include <QFileInfo>
+#include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -124,6 +126,33 @@ void MainWindow::createChrome()
     m_fileInfo = new QLabel;
     m_fileInfo->setObjectName(QStringLiteral("fileInfo"));
     statusBar()->insertWidget(0, m_fileInfo);
+    // The pixel under the pointer, beside the file's facts: a swatch and its values.
+    // A click copies the color (again: the next format); right-click offers each format.
+    statusBar()->removeWidget(m_pixel);
+    m_pixelReadout = new QWidget;
+    m_pixelReadout->setObjectName(QStringLiteral("pixelReadout"));
+    auto *readout = new QHBoxLayout(m_pixelReadout);
+    readout->setContentsMargins(14, 0, 0, 0);
+    readout->setSpacing(6);
+    m_swatch = new QLabel;
+    m_swatch->setObjectName(QStringLiteral("swatch"));
+    m_swatch->setFixedSize(12, 12);
+    readout->addWidget(m_swatch);
+    m_pixel->setParent(m_pixelReadout);
+    m_pixel->show(); // removeWidget hid it
+    m_pixel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // a narrow window cuts it, not grows
+    m_pixel->setTextInteractionFlags(Qt::NoTextInteraction);
+    readout->addWidget(m_pixel, 1);
+    m_pixelReadout->setCursor(Qt::PointingHandCursor);
+    m_pixelReadout->setToolTip(tr("Click to copy the color; click again for the next format.\n"
+                                  "%1 copies the color under the pointer the same way.")
+                                   .arg(findChild<QAction *>(QStringLiteral("copyColor"))->shortcut().toString(QKeySequence::NativeText)));
+    m_pixelReadout->setContextMenuPolicy(Qt::ActionsContextMenu);
+    if (auto *formats = findChild<QMenu *>(QStringLiteral("colorMenu")))
+        m_pixelReadout->addActions(formats->actions());
+    m_pixelReadout->installEventFilter(this);
+    m_pixelReadout->hide();
+    statusBar()->insertWidget(1, m_pixelReadout, 1);
     statusBar()->setSizeGripEnabled(false);
     // Clear of the window's rounded corners (large on macOS), labels and messages alike.
 #ifdef Q_OS_MACOS
@@ -187,7 +216,7 @@ void MainWindow::arrangeMenus()
           "reveal", "openExternal", "externalEditor", "openMap", "", "closeImage", "closeTab", "closeWindow",
           "", "quit"}},
         {tr("&Edit"),
-         {"undoFile", "", "copyImage", "copyFile", "copyPath", "copyName", "copyColor", "paste", "",
+         {"undoFile", "", "copyImage", "copyFile", "copyPath", "copyName", "copyColor", "@colorMenu", "paste", "",
           "selectAll", "invertSelection", "", "preferences", "importSettings", "exportSettings"}},
         {tr("&View"),
          {"fit", "fitWidth", "fitHeight", "actualSize", "zoomIn", "zoomOut", "zoomTo", "integerZoom",
@@ -378,8 +407,74 @@ void MainWindow::updateChrome()
     }
     m_fileInfo->setText(facts.join(QStringLiteral("  ·  ")));
 
-    const QAction *loupe = findChild<QAction *>(QStringLiteral("loupe"));
-    m_pixel->setVisible(m_metadataDock->isVisible() || (loupe && loupe->isChecked()));
+    m_pixelReadout->setVisible(image && m_pixelColor.isValid());
+}
+
+namespace {
+// A color as CSS writes it, which design tools and code accept as pasted.
+QString colorText(const QColor &color, int format)
+{
+    const bool opaque = color.alpha() == 255;
+    const QString alpha = QString::number(color.alphaF(), 'g', 2);
+    switch (format) {
+    case 1:
+        return opaque ? QStringLiteral("rgb(%1, %2, %3)").arg(color.red()).arg(color.green()).arg(color.blue())
+                      : QStringLiteral("rgba(%1, %2, %3, %4)").arg(color.red()).arg(color.green()).arg(color.blue()).arg(alpha);
+    case 2: {
+        const int h = qMax(0, color.hslHue()), s = qRound(color.hslSaturationF() * 100),
+                  l = qRound(color.lightnessF() * 100);
+        return opaque ? QStringLiteral("hsl(%1, %2%, %3%)").arg(h).arg(s).arg(l)
+                      : QStringLiteral("hsla(%1, %2%, %3%, %4)").arg(h).arg(s).arg(l).arg(alpha);
+    }
+    default:
+        return opaque ? color.name() : color.name() + QStringLiteral("%1").arg(color.alpha(), 2, 16, QLatin1Char('0'));
+    }
+}
+constexpr int kColorFormats = 3; // hex, rgb, hsl: what C goes through
+const char *const kFormatNames[] = {"Hex", "RGB", "HSL"};
+} // namespace
+
+void MainWindow::showPixel(const QPoint &at, const QColor &color, const QString &name)
+{
+    if (at != m_pixelAt || color != m_pixelColor)
+        m_pixelCopiedAt = 0; // another pixel: C starts again at hex
+    m_pixelAt = at;
+    m_pixelColor = color;
+    m_pixelPath = m_shownPath;
+    if (!color.isValid()) {
+        m_pixel->clear();
+        m_pixelReadout->hide();
+        return;
+    }
+    m_pixel->setText(QStringLiteral("x %1, y %2   %3   %4   %5   ≈ %6")
+                         .arg(at.x()).arg(at.y())
+                         .arg(colorText(color, 0), colorText(color, 1), colorText(color, 2), name));
+    m_swatch->setStyleSheet(QStringLiteral("background: %1; border: 1px solid rgba(128,128,128,150); border-radius: 3px;")
+                                .arg(colorText(color, 1)));
+    m_pixelReadout->setVisible(m_view->hasImage());
+}
+
+void MainWindow::copyPixel(int format)
+{
+    if (!m_pixelColor.isValid()) {
+        notify(tr("Point at the image to pick a color"));
+        return;
+    }
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const bool cycling = format < 0;
+    if (cycling)
+        format = m_pixelCopiedAt > 0 && now - m_pixelCopiedAt < 3000 ? (m_pixelFormat + 1) % kColorFormats : 0;
+    const QString text = format == 3 ? QStringLiteral("%1, %2").arg(m_pixelAt.x()).arg(m_pixelAt.y())
+                                     : colorText(m_pixelColor, format);
+    QApplication::clipboard()->setText(text);
+    m_pixelFormat = format;
+    m_pixelCopiedAt = cycling ? now : 0;
+    if (cycling) {
+        const QString again = findChild<QAction *>(QStringLiteral("copyColor"))->shortcut().toString(QKeySequence::NativeText);
+        notify(tr("Copied %1  ·  %2 again for %3").arg(text, again, tr(kFormatNames[(format + 1) % kColorFormats])));
+    } else {
+        notify(tr("Copied %1").arg(text));
+    }
 }
 
 void MainWindow::findCommand()

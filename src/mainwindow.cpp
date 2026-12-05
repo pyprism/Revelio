@@ -40,6 +40,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMouseEvent>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPageSetupDialog>
@@ -171,17 +172,9 @@ MainWindow::MainWindow(QWidget *parent)
         m_loader.load(m_shownPath, QSize(), m_view->page(), false);
     });
     connect(m_view, &ImageView::pixelHovered, this, [this](const QPoint &at, const QColor &color) {
-        m_pixel->setText(color.isValid()
-            ? QStringLiteral("x %1  y %2   R %3 G %4 B %5 A %6   %7   H %8° S %9% L %10%   ≈ %11")
-                  .arg(at.x()).arg(at.y())
-                  .arg(color.red()).arg(color.green()).arg(color.blue()).arg(color.alpha())
-                  .arg(color.name())
-                  .arg(qMax(0, color.hslHue()))
-                  .arg(qRound(color.hslSaturationF() * 100))
-                  .arg(qRound(color.lightnessF() * 100))
-                  .arg(color.alpha() == 0 ? QStringLiteral("transparent") : colorName(color))
-            : QString());
-        m_pixel->setProperty("color", color.isValid() ? color.name() : QString());
+        // Off the image the last pixel stays, so it can still be read and copied.
+        if (color.isValid())
+            showPixel(at, color, color.alpha() == 0 ? QStringLiteral("transparent") : colorName(color));
     });
 
     m_rescanTimer.setSingleShot(true);
@@ -382,11 +375,13 @@ void MainWindow::createActions()
         if (!m_shownPath.isEmpty())
             QApplication::clipboard()->setText(QFileInfo(m_shownPath).fileName());
     });
-    command(edit, "copyColor", tr("Copy Color Under Cursor"), {K(Qt::Key_C)}, [this] {
-        const QString color = m_pixel->property("color").toString();
-        if (!color.isEmpty())
-            QApplication::clipboard()->setText(color);
-    });
+    command(edit, "copyColor", tr("Copy Color Under Cursor"), {K(Qt::Key_C)}, [this] { copyPixel(-1); });
+    auto *colorMenu = edit->addMenu(tr("Copy Color &As"));
+    colorMenu->setObjectName(QStringLiteral("colorMenu"));
+    command(colorMenu, "copyColorHex", tr("&Hex  (#rrggbb)"), {}, [this] { copyPixel(0); });
+    command(colorMenu, "copyColorRgb", tr("&RGB  (rgb(r, g, b))"), {}, [this] { copyPixel(1); });
+    command(colorMenu, "copyColorHsl", tr("H&SL  (hsl(h, s%, l%))"), {}, [this] { copyPixel(2); });
+    command(colorMenu, "copyPixelPosition", tr("Pixel &Position  (x, y)"), {}, [this] { copyPixel(3); });
     command(edit, "paste", tr("P&aste Image"), {K(Qt::CTRL | Qt::Key_V)}, [this] {
         const QImage image = QApplication::clipboard()->image();
         if (image.isNull())
@@ -1022,6 +1017,8 @@ void MainWindow::imageLoaded(const LoadResult &result)
     if (m_view->property("slideshow").toBool() && QSettings().value("slideshow/name").toBool())
         m_view->setOverlay(QFileInfo(result.path).fileName());
     fillInformation(result.metadata);
+    if (result.path != m_pixelPath)
+        showPixel(QPoint(), QColor(), QString()); // another image: the old pixel means nothing
     updateStatus();
     updateHistogram();
     preloadNeighbors();
@@ -1676,6 +1673,11 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     // The mouse over the image brings up the controls.
     if (watched == m_view && event->type() == QEvent::MouseMove && m_controls)
         m_controls->pulse();
+    if (watched == m_pixelReadout && event->type() == QEvent::MouseButtonRelease
+        && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
+        copyPixel(-1);
+        return true;
+    }
     // Every window filters application events; only the target one acts.
     if (event->type() == QEvent::FileOpen && target() == this) {
         const QString path = static_cast<QFileOpenEvent *>(event)->file();

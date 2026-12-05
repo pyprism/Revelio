@@ -148,6 +148,10 @@ private:
     void activateProperty(QTreeWidgetItem *item);
     // File List thumbnails, made for the rows in sight.
     void requestThumbnails();
+    // The pixel under the pointer: shown in the info line, copied in the format asked
+    // (-1: C, the next format when pressed again soon at the same pixel).
+    void showPixel(const QPoint &at, const QColor &color, const QString &name);
+    void copyPixel(int format);
     void installCommandLineTool();
     void createViewExtras(QMenu *view, QMenu *animation);
     void createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu *go, QMenu *favorites,
@@ -295,6 +299,13 @@ private:
     CommandPalette *m_palette = nullptr;
     ShortcutSheet *m_sheet = nullptr;
     QLabel *m_fileInfo = nullptr;
+    QWidget *m_pixelReadout = nullptr; // swatch and m_pixel
+    QLabel *m_swatch = nullptr;
+    QPoint m_pixelAt;
+    QColor m_pixelColor;
+    QString m_pixelPath;
+    int m_pixelFormat = 0;
+    qint64 m_pixelCopiedAt = 0;
     // File List thumbnails: made on a thread of their own, kept for the session.
     QThreadPool m_thumbPool;
     QCache<QString, QPixmap> m_thumbs{4000};
