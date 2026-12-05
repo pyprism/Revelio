@@ -11,6 +11,7 @@
 #include "ui/overlay.h"
 #include "ui/shortcutsheet.h"
 #include "ui/startscreen.h"
+#include "ui/theme.h"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -154,6 +155,8 @@ void MainWindow::createChrome()
     m_pixelReadout->hide();
     statusBar()->insertWidget(1, m_pixelReadout, 1);
     statusBar()->setSizeGripEnabled(false);
+    for (QLabel *label : {m_status, m_pixel})
+        label->setFont(Theme::tabular(label->font()));
     // Clear of the window's rounded corners (large on macOS), labels and messages alike.
 #ifdef Q_OS_MACOS
     constexpr int kInset = 16;

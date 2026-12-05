@@ -4,6 +4,7 @@
 #include "ui/controlbar.h"
 
 #include "ui/icons.h"
+#include "ui/theme.h"
 
 #include <QAction>
 #include <QEnterEvent>
@@ -57,6 +58,8 @@ ControlBar::ControlBar(QWidget *area, const Lookup &lookup, std::function<void(d
 
     // The zoom level; a click offers the fits and common levels.
     m_zoom->setObjectName(QStringLiteral("zoomLevel"));
+    m_zoom->setFont(Theme::tabular(m_zoom->font()));
+    m_position->setFont(Theme::tabular(m_position->font()));
     m_zoom->setToolTip(tr("Zoom level"));
     m_zoom->setAccessibleName(tr("Zoom level"));
     m_zoom->setFocusPolicy(Qt::NoFocus);

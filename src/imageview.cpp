@@ -3,6 +3,8 @@
 
 #include "imageview.h"
 
+#include "ui/theme.h"
+
 #include "animator.h"
 
 #include <QImageReader>
@@ -672,8 +674,7 @@ void ImageView::paintEvent(QPaintEvent *)
     QPainter painter(this);
     if (m_background == Background::Theme) {
         // A shade deeper than the window, so that the image area reads as a canvas.
-        const QColor window = palette().color(QPalette::Window);
-        painter.fillRect(rect(), window.lightness() < 128 ? window.darker(135) : window.darker(106));
+        painter.fillRect(rect(), Theme::tokens(palette()).canvas);
     } else if (m_background == Background::Light)
         painter.fillRect(rect(), QColor(0xf2, 0xf2, 0xf2));
     else if (m_background == Background::Dark)

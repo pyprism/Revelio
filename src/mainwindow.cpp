@@ -11,6 +11,7 @@
 #include "tools.h"
 #include "ui/controlbar.h"
 #include "ui/overlay.h"
+#include "ui/theme.h"
 
 #include <climits>
 #include <utility>
@@ -722,6 +723,7 @@ void MainWindow::applySettings()
                                                   : theme == 2 ? Qt::ColorScheme::Dark
                                                                : Qt::ColorScheme::Unknown);
 #endif
+    Theme::install(qApp); // after the colors and the accent are settled
     for (QAction *action : std::as_const(m_commands)) {
         const QString key = "shortcuts/" + action->objectName();
         if (settings.contains(key))

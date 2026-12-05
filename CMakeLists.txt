@@ -48,7 +48,8 @@ qt_add_library(revelio_core STATIC
     src/ui/overlay.cpp src/ui/overlay.h
     src/ui/panelheader.cpp src/ui/panelheader.h
     src/ui/shortcutsheet.cpp src/ui/shortcutsheet.h
-    src/ui/startscreen.cpp src/ui/startscreen.h)
+    src/ui/startscreen.cpp src/ui/startscreen.h
+    src/ui/theme.cpp src/ui/theme.h)
 target_include_directories(revelio_core PUBLIC src)
 target_link_libraries(revelio_core PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network Qt6::PrintSupport)
 if(TARGET Qt6::DBus)
