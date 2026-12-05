@@ -128,11 +128,11 @@ void MainWindow::compareOverlay()
                                                         QFileInfo(first).absolutePath());
     if (second.isEmpty())
         return;
-    notify(tr("Reading images…"));
+    notify(tr("Reading images…"), 15000); // until the result replaces it
     m_decodePool.start([this, first, second] {
         const QImage a = overlayImage(first), b = overlayImage(second);
         QMetaObject::invokeMethod(this, [this, a, b, first, second] {
-            statusBar()->clearMessage();
+            clearNotice();
             if (a.isNull() || b.isNull()) {
                 QMessageBox::warning(this, tr("Overlay"), tr("One of the images could not be read."));
                 return;

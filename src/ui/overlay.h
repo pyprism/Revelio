@@ -58,7 +58,7 @@ class Toast : public Overlay
 public:
     enum class Kind { Info, Error };
     explicit Toast(QWidget *area);
-    void showMessage(const QString &text, Kind kind = Kind::Info);
+    void showMessage(const QString &text, Kind kind = Kind::Info, int milliseconds = 0);
     QString text() const;
 
 protected:

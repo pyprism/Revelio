@@ -147,7 +147,7 @@ Toast::Toast(QWidget *area)
     themeChanged();
 }
 
-void Toast::showMessage(const QString &text, Kind kind)
+void Toast::showMessage(const QString &text, Kind kind, int milliseconds)
 {
     m_kind = kind;
     m_label->setText(text);
@@ -156,7 +156,7 @@ void Toast::showMessage(const QString &text, Kind kind)
     reveal();
     place();
     // Errors stay long enough to be read twice.
-    m_timer.start(kind == Kind::Error ? 4500 : 1600);
+    m_timer.start(milliseconds > 0 ? milliseconds : kind == Kind::Error ? 4500 : 1600);
 }
 
 QString Toast::text() const

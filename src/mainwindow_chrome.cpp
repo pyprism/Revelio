@@ -105,6 +105,14 @@ void MainWindow::createChrome()
     m_fileInfo->setObjectName(QStringLiteral("fileInfo"));
     statusBar()->insertWidget(0, m_fileInfo);
     statusBar()->setSizeGripEnabled(false);
+    // Clear of the window's rounded corners (large on macOS), labels and messages alike.
+#ifdef Q_OS_MACOS
+    constexpr int kInset = 16;
+#else
+    constexpr int kInset = 8;
+#endif
+    statusBar()->setContentsMargins(kInset, 0, kInset, 0);
+    statusBar()->setStyleSheet(QStringLiteral("QStatusBar::item { border: none; }"));
     statusBar()->setVisible(QSettings().value("ui/infoLine", true).toBool());
 
     // Keyboard reach of the panels: they take the focus from F6 (not from a click, which
@@ -146,9 +154,15 @@ void MainWindow::createChrome()
 
 void MainWindow::notify(const QString &text, int milliseconds)
 {
-    statusBar()->showMessage(text, milliseconds);
+    // On the image only: a status bar message would cover the info line.
     if (m_toast && !text.isEmpty())
-        m_toast->showMessage(text);
+        m_toast->showMessage(text, Toast::Kind::Info, milliseconds);
+}
+
+void MainWindow::clearNotice()
+{
+    if (m_toast)
+        m_toast->conceal();
 }
 
 void MainWindow::updateChrome()

@@ -83,7 +83,7 @@ private slots:
         window.notify(QStringLiteral("Copied"));
         QCOMPARE(toast->text(), QStringLiteral("Copied"));
         QVERIFY(toast->isVisible());
-        QCOMPARE(window.statusBar()->currentMessage(), QStringLiteral("Copied"));
+        QVERIFY(window.statusBar()->currentMessage().isEmpty()); // the info line stays readable
         action(window, QStringLiteral("fullScreen"))->trigger();
         QTRY_VERIFY(window.isFullScreen());
         window.notify(QStringLiteral("Still seen"));

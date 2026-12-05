@@ -1562,14 +1562,14 @@ void MainWindow::findDuplicates(bool similar)
     const QStringList files = m_playlist.files();
     if (files.isEmpty())
         return;
-    notify(tr("Comparing %n file(s)…", nullptr, files.size()));
+    notify(tr("Comparing %n file(s)…", nullptr, files.size()), 15000); // until the result replaces it
     const int tolerance = qBound(0, QSettings().value("tools/similarity", 6).toInt(), 20);
     m_toolPool.start([this, files, similar, tolerance] {
         const Duplicates::Groups groups =
             similar ? Duplicates::similar(files, tolerance, &m_cancelTools)
                     : Duplicates::exact(files, &m_cancelTools);
         QMetaObject::invokeMethod(this, [this, groups] {
-            statusBar()->clearMessage();
+            clearNotice();
             auto *dialog = new DuplicatesDialog(groups, this);
             dialog->setAttribute(Qt::WA_DeleteOnClose);
             connect(dialog, &DuplicatesDialog::openRequested, this, [this](const QString &path) {

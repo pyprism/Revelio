@@ -88,8 +88,10 @@ public:
     // unless the user agrees (askFirst). The file is kept in a temporary folder.
     void openUrl(const QUrl &url, bool askFirst = true);
     static QList<MainWindow *> openWindows();
-    // A short message on the image (and in the status bar): seen in full screen too.
+    // A short message on the image, seen in full screen too. `milliseconds` 0: the usual
+    // moment; longer for messages that describe something still going on.
     void notify(const QString &text, int milliseconds = 0);
+    void clearNotice(); // the work a message described is done
     // One step of "Undo" for a file operation.
     struct UndoStep
     {
