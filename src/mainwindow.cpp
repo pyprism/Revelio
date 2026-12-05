@@ -9,6 +9,7 @@
 #include "fileops.h"
 #include "metadata.h"
 #include "tools.h"
+#include "ui/canvasmarks.h"
 #include "ui/controlbar.h"
 #include "ui/overlay.h"
 #include "ui/theme.h"
@@ -968,16 +969,20 @@ void MainWindow::showCurrent()
     watchShownFile();
     // Free the previous image first, unless its view settings are to be kept.
     if (!m_view->property("slideshow").toBool() && !findChild<QAction *>("lockView")->isChecked())
-        m_view->clear(tr("Loading…"));
+        m_view->clear(QString()); // a slow load shows the busy line, a quick one nothing
     m_metadata->clear();
     setWindowTitle(QStringLiteral("%1 - Revelio").arg(QFileInfo(path).fileName()));
     updateStatus();
     updateTabTitle();
     m_loader.load(path, decodeBound());
+    if (m_busy)
+        m_busy->start();
 }
 
 void MainWindow::showEmpty(const QString &message)
 {
+    if (m_busy)
+        m_busy->stop();
     stopSlideshow();
     m_loader.cancel();
     m_shownPath.clear();
@@ -995,6 +1000,8 @@ void MainWindow::imageLoaded(const LoadResult &result)
 {
     if (result.path != m_shownPath)
         return;
+    if (m_busy)
+        m_busy->stop();
     if (m_loadingFull) {
         m_loadingFull = false;
         m_view->replacePixels(result.image);
@@ -1707,12 +1714,26 @@ void MainWindow::mousePressEvent(QMouseEvent *event)
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *event)
 {
-    if (event->mimeData()->hasUrls())
+    if (event->mimeData()->hasUrls()) {
         event->acceptProposedAction();
+        if (m_dropZone) {
+            m_dropZone->setGeometry(m_view->rect());
+            m_dropZone->raise();
+            m_dropZone->show();
+        }
+    }
+}
+
+void MainWindow::dragLeaveEvent(QDragLeaveEvent *)
+{
+    if (m_dropZone)
+        m_dropZone->hide();
 }
 
 void MainWindow::dropEvent(QDropEvent *event)
 {
+    if (m_dropZone)
+        m_dropZone->hide();
     QStringList paths;
     const auto urls = event->mimeData()->urls();
     QUrl remote;

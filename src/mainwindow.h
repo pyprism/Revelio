@@ -24,7 +24,9 @@
 #include <QUrl>
 #include <memory>
 
+class BusyLine;
 class CommandPalette;
+class DropZone;
 class ControlBar;
 class HistogramWidget;
 class ShortcutSheet;
@@ -106,6 +108,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
+    void dragLeaveEvent(QDragLeaveEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void changeEvent(QEvent *event) override;
@@ -299,6 +302,8 @@ private:
     CommandPalette *m_palette = nullptr;
     ShortcutSheet *m_sheet = nullptr;
     QLabel *m_fileInfo = nullptr;
+    BusyLine *m_busy = nullptr;
+    DropZone *m_dropZone = nullptr;
     QWidget *m_pixelReadout = nullptr; // swatch and m_pixel
     QLabel *m_swatch = nullptr;
     QPoint m_pixelAt;

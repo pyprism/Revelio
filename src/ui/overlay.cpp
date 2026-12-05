@@ -35,6 +35,11 @@ Overlay::Overlay(QWidget *area)
     hide();
 }
 
+bool Overlay::isAnimated()
+{
+    return s_animated;
+}
+
 void Overlay::setAnimated(bool animated)
 {
     s_animated = animated;

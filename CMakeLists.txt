@@ -42,6 +42,7 @@ qt_add_library(revelio_core STATIC
     src/settingsio.cpp src/settingsio.h
     src/mainwindow_chrome.cpp
     src/mainwindow_panels.cpp
+    src/ui/canvasmarks.cpp src/ui/canvasmarks.h
     src/ui/commandpalette.cpp src/ui/commandpalette.h
     src/ui/controlbar.cpp src/ui/controlbar.h
     src/ui/icons.cpp src/ui/icons.h

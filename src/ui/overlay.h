@@ -29,6 +29,7 @@ public:
 
     // Fades are skipped in power-saving mode.
     static void setAnimated(bool animated);
+    static bool isAnimated();
 
     // The overlay colors for the area's palette.
     static bool isDark(const QWidget *widget);

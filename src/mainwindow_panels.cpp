@@ -6,12 +6,15 @@
 #include "imageloader.h"
 #include "mainwindow.h"
 
+#include "ui/overlay.h"
 #include "ui/panelheader.h"
 
 #include <QAction>
 #include <QDockWidget>
+#include <QGraphicsOpacityEffect>
 #include <QListWidget>
 #include <QPainter>
+#include <QPropertyAnimation>
 #include <QScrollBar>
 #include <QSettings>
 #include <QToolButton>
@@ -41,6 +44,22 @@ void MainWindow::createPanelChrome()
     for (QDockWidget *dock : findChildren<QDockWidget *>()) {
         if (!dock->titleBarWidget())
             dock->setTitleBarWidget(new PanelHeader(dock));
+        // A panel that opens fades in rather than appearing at once.
+        connect(dock, &QDockWidget::visibilityChanged, this, [dock](bool visible) {
+            QWidget *content = dock->widget();
+            if (!visible || !content || !Overlay::isAnimated() || content->graphicsEffect())
+                return;
+            auto *effect = new QGraphicsOpacityEffect(content);
+            effect->setOpacity(0.0);
+            content->setGraphicsEffect(effect);
+            auto *fade = new QPropertyAnimation(effect, "opacity", effect);
+            fade->setDuration(140);
+            fade->setStartValue(0.0);
+            fade->setEndValue(1.0);
+            fade->setEasingCurve(QEasingCurve::OutCubic);
+            connect(fade, &QPropertyAnimation::finished, content, [content] { content->setGraphicsEffect(nullptr); });
+            fade->start();
+        });
     }
 
     // File List: thumbnails for the rows in sight, made a few at a time.

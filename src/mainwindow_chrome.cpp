@@ -6,6 +6,7 @@
 
 #include "mainwindow.h"
 
+#include "ui/canvasmarks.h"
 #include "ui/commandpalette.h"
 #include "ui/controlbar.h"
 #include "ui/overlay.h"
@@ -108,6 +109,8 @@ void MainWindow::createChrome()
     auto lookup = [this](const QString &id) { return findChild<QAction *>(id); };
 
     m_toast = new Toast(m_view);
+    m_busy = new BusyLine(m_view);
+    m_dropZone = new DropZone(m_view);
     m_controls = new ControlBar(
         m_view, lookup, [this](double percent) { m_view->setZoomPercent(percent); },
         [this] { return menuBar()->actions(); });
@@ -390,13 +393,16 @@ void MainWindow::updateChrome()
     const bool image = m_view->hasImage();
     m_controls->setAvailable(image);
     m_controls->setZoom(m_view->zoom());
-    // The position shows in the controls only when the info line, which has it, does not.
-    m_controls->setPosition(m_playlist.index(), statusBar()->isVisible() ? 0 : m_playlist.count());
-
     const bool start = m_view->showsPlaceholder() && m_playlist.isEmpty() && m_directory.isEmpty();
     m_view->setPlaceholderHidden(start);
     if (start != m_start->isVisible())
         m_start->setVisible(start);
+    // The info line, unless it is turned off, in full screen, or has nothing to say yet.
+    const bool info = !isFullScreen() && !start && QSettings().value("ui/infoLine", true).toBool();
+    if (info != statusBar()->isVisibleTo(this))
+        statusBar()->setVisible(info);
+    // The position shows in the controls only when the info line, which has it, does not.
+    m_controls->setPosition(m_playlist.index(), info ? 0 : m_playlist.count());
 
     QStringList facts;
     if (image && !m_shownPath.isEmpty()) {

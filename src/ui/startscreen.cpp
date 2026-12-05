@@ -15,12 +15,46 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QListWidget>
+#include <QPainter>
 #include <QPushButton>
 #include <QSettings>
+#include <QStyledItemDelegate>
 #include <QVBoxLayout>
 
 namespace {
 constexpr int kRecent = 6;
+constexpr int kNameRole = Qt::UserRole + 1;
+constexpr int kFolderRole = Qt::UserRole + 2;
+
+// A recent item: its name, then where it is, quieter.
+class RecentDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+        const QString name = index.data(kNameRole).toString();
+        const QString folder = index.data(kFolderRole).toString();
+        opt.text.clear();
+        const QWidget *widget = opt.widget;
+        QStyle *style = widget ? widget->style() : QApplication::style();
+        style->drawControl(QStyle::CE_ItemViewItem, &opt, painter, widget);
+        QRect text = style->subElementRect(QStyle::SE_ItemViewItemText, &opt, widget);
+        painter->save();
+        const QFontMetrics metrics(opt.font);
+        const int nameWidth = qMin(metrics.horizontalAdvance(name), text.width());
+        painter->setPen(opt.palette.color(QPalette::Text));
+        painter->drawText(text, Qt::AlignVCenter | Qt::AlignLeft, metrics.elidedText(name, Qt::ElideMiddle, text.width()));
+        text.setLeft(text.left() + nameWidth + 12);
+        QColor quiet = opt.palette.color(QPalette::Text);
+        quiet.setAlpha(140);
+        painter->setPen(quiet);
+        painter->drawText(text, Qt::AlignVCenter | Qt::AlignLeft, metrics.elidedText(folder, Qt::ElideMiddle, text.width()));
+        painter->restore();
+    }
+};
 
 // A folder as people say it: the home folder as "~".
 QString shortened(const QString &path)
@@ -110,6 +144,7 @@ StartScreen::StartScreen(QWidget *area, const Lookup &lookup, std::function<void
     m_recent->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_recent->setFixedWidth(420);
     m_recent->installEventFilter(this);
+    m_recent->setItemDelegate(new RecentDelegate(m_recent));
     connect(m_recent, &QListWidget::itemActivated, this, [this](QListWidgetItem *item) {
         m_openPath(item->data(Qt::UserRole).toString());
     });
@@ -155,6 +190,8 @@ void StartScreen::refresh()
             Icons::get(info.isDir() ? QStringLiteral("folder") : QStringLiteral("image"), text),
             QStringLiteral("%1   %2").arg(info.fileName(), shortened(info.absolutePath())));
         item->setData(Qt::UserRole, path);
+        item->setData(kNameRole, info.fileName());
+        item->setData(kFolderRole, shortened(info.absolutePath()));
         item->setToolTip(QDir::toNativeSeparators(path));
         m_recent->addItem(item);
         if (m_recent->count() == kRecent)
