@@ -143,26 +143,47 @@ as `1.2.3-dev`.
 ## Command line
 
 ```text
-revelio [options] [files or folders...]
-revelio -                    read one image from standard input
-revelio https://host/a.png   download and open one image, after confirmation
+revelio [options] [file | folder | web address | -]...
 ```
+
+| Argument | Opens |
+|---|---|
+| `photo.jpg` | The image, browsing the rest of its folder |
+| `a.jpg b.jpg` | Only these images, in the order given |
+| `~/Pictures` | The folder; several folders open in a tab each |
+| `-` | One image read from standard input |
+| `https://host/a.png` | A downloaded image, after confirmation (one address at a time) |
 
 | Option | Description |
 |---|---|
-| `--fullscreen` | Start in full screen |
-| `--slideshow` | Start a slideshow |
-| `--slideshow-interval <seconds>` | Seconds per image |
-| `--fit` | Fit images to the window (this run only) |
-| `--zoom <percent>` | Initial zoom |
-| `--sort <field>` | `name`, `modified`, `size`, `created`, `dimensions`, `type` or `captured` (this run only) |
-| `--recursive` | Include subfolders (this run only) |
-| `--folder <path>` | Open a folder |
-| `--no-preload` | Do not preload neighboring images |
-| `--new-window` | Do not reuse a running window |
+| `-f`, `--fullscreen` | Start in full screen |
+| `-z`, `--zoom <level>` | Show every image at a percentage (`150` or `150%`), or `fit`, `width` or `height` |
+| `-s`, `--slideshow` | Start a slideshow |
+| `-t`, `--interval <seconds>` | Seconds per image, from 0.2; starts a slideshow |
+| `--shuffle` | Start a slideshow in random order |
+| `-r`, `--recursive` | Include subfolders |
+| `--sort <field>` | `name`, `modified`, `created`, `captured`, `size`, `dimensions` or `type` |
+| `--descending` | Sort from last to first |
+| `-n`, `--new-window` | Open a new window even if Revelio is running |
 | `--portable` | Keep settings in a `revelio-data` folder next to the program |
+| `--no-preload` | Do not preload neighboring images |
+| `-h`, `--help` | Show the options and examples |
+| `-v`, `--version` | Show the version |
 
-Standard input and web addresses accept every format above except camera RAW.
+Options apply to this run only; saved preferences do not change. With **Open new files in the
+running window** turned on, files and options go to the window that is already open; an image
+from standard input always opens its own window. The options of earlier versions (`--fit`,
+`--slideshow-interval`, `--folder`) still work.
+
+```bash
+revelio -r -t 3 ~/Pictures                      # slideshow of a folder and its subfolders
+revelio -z fit *.jpg                            # only these files, fitted to the window
+curl -s https://example.com/a.png | revelio -   # an image from another program
+```
+
+Standard input and web addresses accept every format above except camera RAW. Messages go to
+standard error, prefixed with `revelio:`. The exit status is 0 on success, 1 when nothing could
+be opened, and 2 for a mistake in the options.
 
 ## Privacy
 
