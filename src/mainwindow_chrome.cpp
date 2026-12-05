@@ -21,6 +21,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListView>
 #include <QListWidget>
 #include <QLocale>
 #include <QMenu>
@@ -28,6 +29,7 @@
 #include <QSettings>
 #include <QStatusBar>
 #include <QTabBar>
+#include <QTreeView>
 #include <QTreeWidget>
 
 namespace {
@@ -57,6 +59,24 @@ protected:
             case Qt::Key_Enter:
                 event->accept();
                 return true;
+            case Qt::Key_Left:
+            case Qt::Key_Right:
+                // Across the thumbnail grid, and in and out of the Information sections.
+                if (auto *list = qobject_cast<QListView *>(watched); (list && list->viewMode() == QListView::IconMode)
+                                                                     || qobject_cast<QTreeView *>(watched)) {
+                    event->accept();
+                    return true;
+                }
+                break;
+            case Qt::Key_Plus:
+            case Qt::Key_Minus:
+            case Qt::Key_Asterisk:
+                // In a tree they open and fold sections (elsewhere they zoom).
+                if (qobject_cast<QTreeView *>(watched)) {
+                    event->accept();
+                    return true;
+                }
+                break;
             default:
                 break;
             }
@@ -128,10 +148,7 @@ void MainWindow::createChrome()
     if (auto *search = m_metadataDock->findChild<QLineEdit *>())
         search->setFocusPolicy(Qt::StrongFocus);
     // Enter on a property copies its value, as a double-click does.
-    connect(m_metadata, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem *item) {
-        QApplication::clipboard()->setText(item->text(1));
-        notify(tr("Copied"));
-    });
+    connect(m_metadata, &QTreeWidget::itemActivated, this, &MainWindow::activateProperty);
 
     // Zooming from the keyboard says how far, when the controls do not show it.
     for (const char *id : {"zoomIn", "zoomOut", "actualSize", "fit", "fitWidth", "fitHeight"}) {
@@ -150,6 +167,7 @@ void MainWindow::createChrome()
         connect(loupe, &QAction::toggled, this, [this] { updateChrome(); });
 
     arrangeMenus();
+    createPanelChrome();
     updateChrome();
 }
 
@@ -173,7 +191,7 @@ void MainWindow::arrangeMenus()
           "selectAll", "invertSelection", "", "preferences", "importSettings", "exportSettings"}},
         {tr("&View"),
          {"fit", "fitWidth", "fitHeight", "actualSize", "zoomIn", "zoomOut", "zoomTo", "integerZoom",
-          "lockView", "@panMenu", "", "information", "histogram", "fileList", "", "fullScreen", "slideshow",
+          "lockView", "@panMenu", "", "information", "histogram", "fileList", "fileListGrid", "", "fullScreen", "slideshow",
           "", "pinControls", "infoLine"}},
         {tr("&Image"),
          {"rotateRight", "rotateLeft", "rotateHalf", "tilt", "flipH", "flipV", "resetTransform",
@@ -215,6 +233,109 @@ void MainWindow::arrangeMenus()
             menu->addAction(entry);
         }
     }
+}
+
+// ---------------------------------------------------------------- Information panel
+
+namespace {
+enum Section { FileSection, ImageSection, CameraSection, LocationSection, OtherSection };
+
+// Which section a row belongs in: the facts people look for first get their own.
+Section sectionOf(const QString &label)
+{
+    static const QStringList file{QObject::tr("Name"), QObject::tr("Folder"), QObject::tr("File size"),
+                                  QObject::tr("Type"), QObject::tr("Modified")};
+    static const QStringList image{QObject::tr("Dimensions"), QObject::tr("Aspect ratio"), QObject::tr("Megapixels"),
+                                   QObject::tr("Bits per pixel"), QObject::tr("Channels"), QObject::tr("Pages"),
+                                   QObject::tr("Color profile")};
+    if (file.contains(label))
+        return FileSection;
+    if (image.contains(label))
+        return ImageSection;
+    if (label == QObject::tr("Location") || label.startsWith(QLatin1String("GPS")))
+        return LocationSection;
+    // Exiv2's names for what the camera recorded.
+    static const QStringList camera{"make", "model", "lens", "exposure time", "exposure program",
+                                    "exposure bias", "fnumber", "f-number", "aperture", "iso", "focal length",
+                                    "flash", "white balance", "metering", "date and time (original)"};
+    const QString lower = label.toLower();
+    for (const QString &word : camera) {
+        if (lower.startsWith(word))
+            return CameraSection;
+    }
+    return OtherSection;
+}
+} // namespace
+
+void MainWindow::fillInformation(const MetadataRows &rows)
+{
+    m_metadata->clear();
+    const QStringList titles{tr("File"), tr("Image"), tr("Camera"), tr("Location"), tr("All Metadata")};
+    QList<QTreeWidgetItem *> sections;
+    for (const QString &title : titles) {
+        auto *section = new QTreeWidgetItem({title});
+        section->setFirstColumnSpanned(true);
+        section->setFlags(Qt::ItemIsEnabled);
+        QFont font = section->font(0);
+        font.setWeight(QFont::DemiBold);
+        section->setFont(0, font);
+        sections << section;
+    }
+    QSet<QString> seen; // Exif and XMP often say the same: once is enough up front
+    for (const auto &row : rows) {
+        Section section = sectionOf(row.first);
+        if ((section == CameraSection || section == LocationSection) && seen.contains(row.first))
+            section = OtherSection;
+        seen.insert(row.first);
+        new QTreeWidgetItem(sections.at(section), {row.first, row.second});
+    }
+    if (sections.at(LocationSection)->childCount() > 0) {
+        auto *map = new QTreeWidgetItem(sections.at(LocationSection), {tr("Show on a Map…")});
+        map->setData(0, Qt::UserRole, QStringLiteral("openMap"));
+        map->setToolTip(0, tr("Opens the place in your web browser, after asking"));
+    }
+    for (QTreeWidgetItem *section : std::as_const(sections)) {
+        if (section->childCount() == 0) {
+            delete section;
+            continue;
+        }
+        m_metadata->addTopLevelItem(section);
+        section->setExpanded(section != sections.constLast()); // the long tail starts folded
+    }
+    if (auto *search = m_metadataDock->findChild<QLineEdit *>(); search && !search->text().isEmpty())
+        filterInformation(search->text());
+}
+
+void MainWindow::filterInformation(const QString &text)
+{
+    const bool searching = !text.isEmpty();
+    for (int s = 0; s < m_metadata->topLevelItemCount(); ++s) {
+        QTreeWidgetItem *section = m_metadata->topLevelItem(s);
+        int shown = 0;
+        for (int i = 0; i < section->childCount(); ++i) {
+            QTreeWidgetItem *row = section->child(i);
+            const bool match = !searching || row->text(0).contains(text, Qt::CaseInsensitive)
+                               || row->text(1).contains(text, Qt::CaseInsensitive);
+            row->setHidden(!match);
+            shown += match ? 1 : 0;
+        }
+        section->setHidden(shown == 0);
+        section->setExpanded(searching || section->text(0) != tr("All Metadata"));
+    }
+}
+
+void MainWindow::activateProperty(QTreeWidgetItem *item)
+{
+    if (!item || !item->parent())
+        return; // a section's title
+    const QString command = item->data(0, Qt::UserRole).toString();
+    if (!command.isEmpty()) {
+        if (QAction *action = findChild<QAction *>(command))
+            action->trigger();
+        return;
+    }
+    QApplication::clipboard()->setText(item->text(1));
+    notify(tr("Copied %1").arg(item->text(0)));
 }
 
 void MainWindow::notify(const QString &text, int milliseconds)

@@ -9,7 +9,9 @@
 #include "imageview.h"
 #include "playlist.h"
 
+#include <QCache>
 #include <QDateTime>
+#include <QPixmap>
 #include <QMainWindow>
 #include <QThreadPool>
 #include <QTimer>
@@ -40,6 +42,7 @@ class QTemporaryDir;
 class QListWidget;
 class QMenu;
 class QTreeWidget;
+class QTreeWidgetItem;
 
 class MainWindow : public QMainWindow
 {
@@ -134,10 +137,17 @@ private:
     // The interface around the image: controls, messages, start screen, palette.
     void createChrome();
     void arrangeMenus(); // the menu bar, grouped by what each command is about
+    void createPanelChrome(); // panel headers, File List thumbnails
     void updateChrome();
     void openShortcutSheet();
     void focusPane(int step); // F6: the image, then each open panel, then the tabs
     void escape();            // Esc closes the topmost thing
+    // The Information panel: its sections, the search over them, a row's action.
+    void fillInformation(const MetadataRows &rows);
+    void filterInformation(const QString &text);
+    void activateProperty(QTreeWidgetItem *item);
+    // File List thumbnails, made for the rows in sight.
+    void requestThumbnails();
     void installCommandLineTool();
     void createViewExtras(QMenu *view, QMenu *animation);
     void createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu *go, QMenu *favorites,
@@ -285,5 +295,11 @@ private:
     CommandPalette *m_palette = nullptr;
     ShortcutSheet *m_sheet = nullptr;
     QLabel *m_fileInfo = nullptr;
+    // File List thumbnails: made on a thread of their own, kept for the session.
+    QThreadPool m_thumbPool;
+    QCache<QString, QPixmap> m_thumbs{4000};
+    QSet<QString> m_thumbsPending;
+    QTimer m_thumbTimer;
+    void setFileListGrid(bool grid);
     QAction *m_shuffle = nullptr;
 };

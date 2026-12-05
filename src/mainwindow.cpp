@@ -212,7 +212,7 @@ MainWindow::~MainWindow()
         disconnect(m_metadataDock, nullptr, this, nullptr);
     m_controls = nullptr;
     m_cancelTools = true;
-    for (QThreadPool *pool : {&m_scanPool, &m_decodePool, &m_toolPool}) {
+    for (QThreadPool *pool : {&m_scanPool, &m_decodePool, &m_toolPool, &m_thumbPool}) {
         pool->clear();
         pool->waitForDone();
     }
@@ -250,26 +250,22 @@ void MainWindow::createPanels()
     m_metadata = new QTreeWidget;
     m_metadata->setColumnCount(2);
     m_metadata->setHeaderLabels({tr("Property"), tr("Value")});
-    m_metadata->setRootIsDecorated(false);
+    // Sections (File, Image, Camera, Location, All Metadata) with the rows below them.
+    m_metadata->setRootIsDecorated(true);
+    m_metadata->setIndentation(12);
+    m_metadata->setTextElideMode(Qt::ElideMiddle); // a folder keeps its start and its end
+    m_metadata->setHeaderHidden(true);
     m_metadata->setFocusPolicy(Qt::NoFocus); // arrow keys stay with navigation
     m_metadata->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    m_metadata->setToolTip(tr("Double-click a row to copy its value"));
-    connect(m_metadata, &QTreeWidget::itemDoubleClicked, this, [](QTreeWidgetItem *item) {
-        QApplication::clipboard()->setText(item->text(1));
-    });
+    m_metadata->setToolTip(tr("Double-click or press Enter to copy a value"));
+    connect(m_metadata, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item) { activateProperty(item); });
     auto *panel = new QWidget;
     auto *search = new QLineEdit;
     search->setPlaceholderText(tr("Search properties"));
     search->setAccessibleName(tr("Search properties"));
     search->setClearButtonEnabled(true);
     search->setFocusPolicy(Qt::ClickFocus);
-    connect(search, &QLineEdit::textChanged, this, [this](const QString &text) {
-        for (int i = 0; i < m_metadata->topLevelItemCount(); ++i) {
-            QTreeWidgetItem *item = m_metadata->topLevelItem(i);
-            item->setHidden(!item->text(0).contains(text, Qt::CaseInsensitive)
-                            && !item->text(1).contains(text, Qt::CaseInsensitive));
-        }
-    });
+    connect(search, &QLineEdit::textChanged, this, &MainWindow::filterInformation);
     auto *layout = new QVBoxLayout(panel);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(search);
@@ -1025,9 +1021,7 @@ void MainWindow::imageLoaded(const LoadResult &result)
     m_view->setImage(result);
     if (m_view->property("slideshow").toBool() && QSettings().value("slideshow/name").toBool())
         m_view->setOverlay(QFileInfo(result.path).fileName());
-    m_metadata->clear();
-    for (const auto &row : result.metadata)
-        new QTreeWidgetItem(m_metadata, {row.first, row.second});
+    fillInformation(result.metadata);
     updateStatus();
     updateHistogram();
     preloadNeighbors();
@@ -1095,6 +1089,7 @@ void MainWindow::updateHistogram()
                                    QSize(qMax(1, int(region.width() * scale)),
                                          qMax(1, int(region.height() * scale)))));
     }
+    m_histogram->setNote(region.isEmpty() ? QString() : tr("Selection %1 × %2").arg(region.width()).arg(region.height()));
     m_histogram->setImage(source);
 }
 

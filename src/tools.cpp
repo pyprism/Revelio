@@ -63,31 +63,60 @@ void HistogramWidget::setImage(const QImage &image)
     update();
 }
 
+void HistogramWidget::setNote(const QString &note)
+{
+    m_note = note;
+    update();
+}
+
 void HistogramWidget::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    painter.fillRect(rect(), QColor(24, 24, 24));
+    painter.setRenderHint(QPainter::Antialiasing);
+    // In the theme's colors: a panel of its own, faint quarter marks for orientation.
+    const QColor window = palette().color(QPalette::Window);
+    const bool dark = window.lightness() < 128;
+    const QRectF plot = QRectF(rect()).adjusted(8, 8, -8, -8);
+    QPainterPath frame;
+    frame.addRoundedRect(plot, 6, 6);
+    painter.fillPath(frame, dark ? window.darker(140) : window.darker(104));
+    painter.setPen(QPen(dark ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 22), 1));
+    for (int quarter = 1; quarter < 4; ++quarter) {
+        const double x = plot.left() + plot.width() * quarter / 4.0;
+        painter.drawLine(QPointF(x, plot.top() + 4), QPointF(x, plot.bottom() - 4));
+    }
     if (m_empty)
         return;
+    const QRectF area = plot.adjusted(4, 6, -4, -4);
+    auto curve = [&area](const std::array<quint32, 256> &counts) {
+        // Lightly smoothed: 8-bit files leave combs of empty levels that hide the shape.
+        std::array<double, 256> smooth{};
+        for (int i = 0; i < 256; ++i)
+            smooth[i] = (counts[qMax(0, i - 1)] + 2.0 * counts[i] + counts[qMin(255, i + 1)]) / 4.0;
+        const double peak = qMax(1.0, *std::max_element(smooth.begin(), smooth.end()));
+        QPainterPath path(QPointF(area.left(), area.bottom()));
+        for (int i = 0; i < 256; ++i)
+            path.lineTo(area.left() + i * area.width() / 255.0, area.bottom() - smooth[i] / peak * area.height());
+        path.lineTo(area.right(), area.bottom());
+        return path;
+    };
+    // Brightness as a soft area, the three channels as lines over it.
+    const QPainterPath luminance = curve(m_histogram.luminance);
+    painter.fillPath(luminance, dark ? QColor(255, 255, 255, 46) : QColor(0, 0, 0, 34));
     const std::pair<const std::array<quint32, 256> *, QColor> channels[] = {
-        {&m_histogram.luminance, QColor(200, 200, 200)},
-        {&m_histogram.red, QColor(230, 70, 70)},
-        {&m_histogram.green, QColor(70, 200, 90)},
-        {&m_histogram.blue, QColor(80, 130, 240)}};
-    painter.setRenderHint(QPainter::Antialiasing);
+        {&m_histogram.red, QColor(235, 80, 80, 210)},
+        {&m_histogram.green, QColor(70, 200, 100, 210)},
+        {&m_histogram.blue, QColor(90, 140, 245, 210)}};
+    painter.setBrush(Qt::NoBrush);
     for (const auto &[counts, color] : channels) {
-        const quint32 peak = qMax(1u, *std::max_element(counts->begin(), counts->end()));
-        QPainterPath path;
-        for (int i = 0; i < 256; ++i) {
-            const QPointF point(i * (width() - 1) / 255.0,
-                                height() - 1 - double((*counts)[i]) / peak * (height() - 2));
-            if (i == 0)
-                path.moveTo(point);
-            else
-                path.lineTo(point);
-        }
-        painter.setPen(color);
-        painter.drawPath(path);
+        painter.setPen(QPen(color, 1.2));
+        painter.drawPath(curve(*counts));
+    }
+    if (!m_note.isEmpty()) {
+        QColor ink = palette().color(QPalette::WindowText);
+        ink.setAlpha(170);
+        painter.setPen(ink);
+        painter.drawText(plot.adjusted(8, 4, -8, -4), Qt::AlignTop | Qt::AlignLeft, m_note);
     }
 }
 

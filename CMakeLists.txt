@@ -41,10 +41,12 @@ qt_add_library(revelio_core STATIC
     src/progress.cpp src/progress.h
     src/settingsio.cpp src/settingsio.h
     src/mainwindow_chrome.cpp
+    src/mainwindow_panels.cpp
     src/ui/commandpalette.cpp src/ui/commandpalette.h
     src/ui/controlbar.cpp src/ui/controlbar.h
     src/ui/icons.cpp src/ui/icons.h
     src/ui/overlay.cpp src/ui/overlay.h
+    src/ui/panelheader.cpp src/ui/panelheader.h
     src/ui/shortcutsheet.cpp src/ui/shortcutsheet.h
     src/ui/startscreen.cpp src/ui/startscreen.h)
 target_include_directories(revelio_core PUBLIC src)
@@ -55,7 +57,8 @@ endif()
 qt_add_resources(revelio_core ui_icons PREFIX "/" FILES
     icons/ui/fit.svg icons/ui/folder.svg icons/ui/image.svg icons/ui/info.svg icons/ui/keyboard.svg
     icons/ui/more.svg icons/ui/next.svg icons/ui/paste.svg icons/ui/previous.svg icons/ui/rotate.svg
-    icons/ui/search.svg icons/ui/zoom-in.svg icons/ui/zoom-out.svg)
+    icons/ui/search.svg icons/ui/zoom-in.svg icons/ui/zoom-out.svg
+    icons/ui/close.svg icons/ui/grid.svg icons/ui/list.svg icons/ui/map.svg)
 include(cmake/Exiv2.cmake)
 
 # More image formats. macOS and Windows read them with the system's codecs. Elsewhere the

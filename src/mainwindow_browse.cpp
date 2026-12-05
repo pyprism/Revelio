@@ -39,6 +39,8 @@ void MainWindow::createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu
     m_fileList = new QListWidget;
     m_fileList->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_fileList->setUniformItemSizes(true);
+    m_fileList->setTextElideMode(Qt::ElideMiddle);
+    m_fileList->setIconSize(QSize(36, 36));
     m_fileList->setFocusPolicy(Qt::ClickFocus); // arrow keys stay with navigation
     m_fileList->setAccessibleName(tr("File list"));
     m_fileListDock = new QDockWidget(tr("File List"), this);
@@ -69,6 +71,21 @@ void MainWindow::createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu
     addAction(listAction);
     view->addAction(listAction);
     m_commands << listAction;
+    auto *gridAction = new QAction(tr("File List as &Thumbnails"), this);
+    gridAction->setObjectName(QStringLiteral("fileListGrid"));
+    gridAction->setCheckable(true);
+    gridAction->setChecked(QSettings().value("ui/fileListGrid", false).toBool());
+    gridAction->setShortcut(K(Qt::SHIFT | Qt::Key_B));
+    gridAction->setProperty("defaults", QVariant::fromValue(QList<K>{K(Qt::SHIFT | Qt::Key_B)}));
+    connect(gridAction, &QAction::toggled, this, [this](bool on) {
+        QSettings().setValue("ui/fileListGrid", on);
+        setFileListGrid(on);
+        if (on && !m_fileListDock->isVisible())
+            m_fileListDock->show();
+    });
+    addAction(gridAction);
+    view->addAction(gridAction);
+    m_commands << gridAction;
 
     // Filter and search
     command(go, "advancedFilter", tr("&Filter and Search…"), {K(Qt::CTRL | Qt::ALT | Qt::Key_F)},
@@ -147,13 +164,19 @@ void MainWindow::refreshFileList()
     m_updatingList = true;
     if (files != m_listed) {
         m_fileList->clear();
+        QPixmap blank(m_fileList->iconSize());
+        blank.fill(Qt::transparent);
+        const QIcon placeholder(blank);
         for (const QString &path : files) {
-            auto *item = new QListWidgetItem(QFileInfo(path).fileName(), m_fileList);
+            const QPixmap *cached = m_thumbs.object(path);
+            auto *item = new QListWidgetItem(cached ? QIcon(*cached) : placeholder, QFileInfo(path).fileName(), m_fileList);
             item->setData(Qt::UserRole, path);
+            item->setData(Qt::UserRole + 1, cached != nullptr);
             item->setToolTip(QDir::toNativeSeparators(path));
         }
         m_listed = files;
     }
+    m_thumbTimer.start(); // the thumbnails of the rows in sight
     const int index = m_playlist.index();
     if (index >= 0 && index < m_fileList->count()
         && m_fileList->selectedItems().size() <= 1) {
