@@ -163,7 +163,7 @@ private slots:
         });
         poll.start(50);
         trigger(window, "&About Revelio");
-        QTRY_VERIFY(text.contains("Azland Studio"));
+        QTRY_VERIFY(text.contains("Ashutosh Das"));
         QVERIFY(text.contains("GPL"));
     }
 
