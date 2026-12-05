@@ -101,7 +101,7 @@ that Qt predates 6.8 (Ubuntu 24.04, for example).
 
 | Package | How the command gets on your PATH |
 |---|---|
-| `.deb`, `.rpm` | Installed as `/usr/bin/revelio` |
+| `.deb`, `.rpm` | Installed as `/usr/bin/revelio`, with a manual page (`man revelio`) and bash, zsh and fish completions |
 | AppImage | **Help > Install Command Line Tool** links `~/.local/bin/revelio` to the AppImage |
 | macOS | **Revelio > Install Command Line Tool** links `/usr/local/bin/revelio` into the app, after asking for an administrator's password |
 | Windows | The installer adds Revelio to the PATH for the current user (you can change this on its PATH page). Open a new terminal afterwards |
@@ -186,7 +186,8 @@ revelio [options] [file | folder | web address | -]...
 | `--portable` | Keep settings in a `revelio-data` folder next to the program |
 | `--no-preload` | Do not preload neighboring images |
 | `-h`, `--help` | Show the options and examples |
-| `-v`, `--version` | Show the version |
+| `-v`, `--version` | Show the version, the Qt version and the image decoders |
+| `--list-formats` | List the file types this build can read |
 
 Options apply to this run only; saved preferences do not change. With **Open new files in the
 running window** turned on, files and options go to the window that is already open; an image

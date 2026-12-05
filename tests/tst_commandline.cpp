@@ -213,6 +213,7 @@ private slots:
         QCOMPARE(run({"--help-all"}).action, Action::Help);
         QCOMPARE(run({"-v"}).action, Action::Version);
         QCOMPARE(run({"--version"}).action, Action::Version);
+        QCOMPARE(run({"--list-formats"}).action, Action::ListFormats);
         const QString help = helpText();
         for (const QString &name : optionNames()) {
             QVERIFY2(help.contains(QStringLiteral("--") + name), qPrintable(name));
@@ -223,6 +224,29 @@ private slots:
         for (const QString &hidden : {"--fit", "--slideshow-interval", "--folder"})
             QVERIFY2(!help.contains(hidden + QLatin1Char(' ')), qPrintable(hidden));
         QVERIFY(help.contains("Examples:"));
+    }
+
+    // The manual page, completions and README name every option there is.
+    void documentationNamesEveryOption()
+    {
+        const QDir root(QStringLiteral(TEST_DATA_DIR "/../.."));
+        auto read = [&root](const QString &name) {
+            QFile file(root.filePath(name));
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        const QString bash = read("packaging/completions/revelio.bash");
+        const QString zsh = read("packaging/completions/_revelio");
+        const QString fish = read("packaging/completions/revelio.fish");
+        const QString manual = read("packaging/revelio.1");
+        const QString readme = read("README.md");
+        QVERIFY(!bash.isEmpty() && !zsh.isEmpty() && !fish.isEmpty() && !manual.isEmpty() && !readme.isEmpty());
+        for (const QString &name : optionNames()) {
+            QVERIFY2(bash.contains("--" + name), qPrintable("bash: " + name));
+            QVERIFY2(zsh.contains("--" + name), qPrintable("zsh: " + name));
+            QVERIFY2(fish.contains("-l " + name), qPrintable("fish: " + name));
+            QVERIFY2(manual.contains("\\-\\-" + name), qPrintable("manual: " + name));
+            QVERIFY2(readme.contains("`--" + name), qPrintable("README: " + name));
+        }
     }
 
     void qtOptionsAreLeftToQt()

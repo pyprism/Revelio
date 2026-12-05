@@ -95,7 +95,15 @@ private slots:
         process.start(REVELIO_EXE, {"--version"});
         QVERIFY(process.waitForFinished(15000));
         QCOMPARE(process.exitCode(), 0);
-        QVERIFY(QString::fromUtf8(process.readAllStandardOutput()).startsWith("Revelio "));
+        const QString version = QString::fromUtf8(process.readAllStandardOutput());
+        QVERIFY2(version.startsWith("Revelio ") && version.contains("\nQt "), qPrintable(version));
+
+        process.start(REVELIO_EXE, {"--list-formats"});
+        QVERIFY(process.waitForFinished(15000));
+        QCOMPARE(process.exitCode(), 0);
+        const QStringList formats = QString::fromUtf8(process.readAllStandardOutput()).remove('\r').split('\n', Qt::SkipEmptyParts);
+        for (const char *format : {"png", "jpg", "dds", "psd", "hdr"})
+            QVERIFY2(formats.contains(QString::fromLatin1(format)), qPrintable(formats.join(' ')));
 
         process.start(REVELIO_EXE, {"--fulscreen", "a.png"});
         QVERIFY(process.waitForFinished(15000));
