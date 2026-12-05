@@ -39,12 +39,23 @@ qt_add_library(revelio_core STATIC
     src/metadata.cpp src/metadata.h
     src/playlist.cpp src/playlist.h
     src/progress.cpp src/progress.h
-    src/settingsio.cpp src/settingsio.h)
+    src/settingsio.cpp src/settingsio.h
+    src/mainwindow_chrome.cpp
+    src/ui/commandpalette.cpp src/ui/commandpalette.h
+    src/ui/controlbar.cpp src/ui/controlbar.h
+    src/ui/icons.cpp src/ui/icons.h
+    src/ui/overlay.cpp src/ui/overlay.h
+    src/ui/shortcutsheet.cpp src/ui/shortcutsheet.h
+    src/ui/startscreen.cpp src/ui/startscreen.h)
 target_include_directories(revelio_core PUBLIC src)
 target_link_libraries(revelio_core PUBLIC Qt6::Widgets Qt6::Svg Qt6::Network Qt6::PrintSupport)
 if(TARGET Qt6::DBus)
     target_link_libraries(revelio_core PRIVATE Qt6::DBus)
 endif()
+qt_add_resources(revelio_core ui_icons PREFIX "/" FILES
+    icons/ui/fit.svg icons/ui/folder.svg icons/ui/image.svg icons/ui/info.svg icons/ui/keyboard.svg
+    icons/ui/more.svg icons/ui/next.svg icons/ui/paste.svg icons/ui/previous.svg icons/ui/rotate.svg
+    icons/ui/search.svg icons/ui/zoom-in.svg icons/ui/zoom-out.svg)
 include(cmake/Exiv2.cmake)
 
 # More image formats. macOS and Windows read them with the system's codecs. Elsewhere the

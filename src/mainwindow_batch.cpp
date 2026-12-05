@@ -96,7 +96,7 @@ void MainWindow::undoFileOperation()
         if (!error.isEmpty())
             QMessageBox::warning(this, tr("Undo"), error);
         else
-            statusBar()->showMessage(tr("Undone: %1").arg(step.text), 4000);
+            notify(tr("Undone: %1").arg(step.text), 4000);
         m_loader.clearCache();
         if (!m_directory.isEmpty())
             scan(m_directory, QString());
@@ -318,7 +318,7 @@ void MainWindow::batchConvert()
             if (!errors.isEmpty())
                 QMessageBox::warning(this, tr("Convert"), errors.first());
             else
-                statusBar()->showMessage(cancelled ? tr("Stopped after %n file(s).", nullptr, completed)
+                notify(cancelled ? tr("Stopped after %n file(s).", nullptr, completed)
                                                    : tr("Wrote %n file(s).", nullptr, int(written->size())),
                                          6000);
             if (!written->isEmpty()) {
@@ -378,7 +378,7 @@ void MainWindow::shareResized()
             small = small.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         if (toClipboard) {
             QApplication::clipboard()->setImage(small);
-            statusBar()->showMessage(tr("Copied a %1 × %2 image.").arg(small.width()).arg(small.height()),
+            notify(tr("Copied a %1 × %2 image.").arg(small.width()).arg(small.height()),
                                      4000);
         } else {
             QString suggestion = FileOps::copySuggestion(path);

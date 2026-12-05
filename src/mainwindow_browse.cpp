@@ -64,8 +64,8 @@ void MainWindow::createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu
     QAction *listAction = m_fileListDock->toggleViewAction();
     listAction->setObjectName(QStringLiteral("fileList"));
     listAction->setText(tr("File &List"));
-    listAction->setShortcut(K(Qt::CTRL | Qt::Key_L));
-    listAction->setProperty("defaults", QVariant::fromValue(QList<K>{K(Qt::CTRL | Qt::Key_L)}));
+    listAction->setShortcuts({K(Qt::Key_B), K(Qt::CTRL | Qt::Key_L)});
+    listAction->setProperty("defaults", QVariant::fromValue(QList<K>{K(Qt::Key_B), K(Qt::CTRL | Qt::Key_L)}));
     addAction(listAction);
     view->addAction(listAction);
     m_commands << listAction;
@@ -189,7 +189,7 @@ void MainWindow::openCollection(const QStringList &files, const QString &title)
             present << path;
     }
     if (present.isEmpty()) {
-        statusBar()->showMessage(tr("None of these files exist."), 4000);
+        notify(tr("None of these files exist."), 4000);
         return;
     }
     cancelPendingWork();
@@ -199,7 +199,7 @@ void MainWindow::openCollection(const QStringList &files, const QString &title)
     watch(QString());
     m_stepDirection = 0;
     showCurrent();
-    statusBar()->showMessage(title, 4000);
+    notify(title, 4000);
 }
 
 // ---------------------------------------------------------------- filter
@@ -207,7 +207,7 @@ void MainWindow::openCollection(const QStringList &files, const QString &title)
 void MainWindow::editFilter()
 {
     if (m_directory.isEmpty()) {
-        statusBar()->showMessage(tr("Filters apply when a folder is open."), 4000);
+        notify(tr("Filters apply when a folder is open."), 4000);
         return;
     }
     const auto resume = holdStill();
@@ -218,7 +218,7 @@ void MainWindow::editFilter()
             setRecursive(dialog.includeSubfolders()); // scans
         else
             scan(m_directory, QString());
-        statusBar()->showMessage(m_imageFilter.isEmpty() ? tr("Filter cleared.")
+        notify(m_imageFilter.isEmpty() ? tr("Filter cleared.")
                                                          : tr("Filter: %1").arg(m_imageFilter.describe()),
                                  5000);
     }
@@ -236,7 +236,7 @@ void MainWindow::addFavorite(const QString &path)
     if (!items.contains(path))
         items << path;
     settings.setValue("favorites/items", items);
-    statusBar()->showMessage(tr("Added to favorites."), 3000);
+    notify(tr("Added to favorites."), 3000);
 }
 
 void MainWindow::fillFavoritesMenu()
@@ -300,7 +300,7 @@ void MainWindow::exportSettings()
     if (!error.isEmpty())
         QMessageBox::warning(this, tr("Export Settings"), error);
     else
-        statusBar()->showMessage(tr("Settings exported."), 4000);
+        notify(tr("Settings exported."), 4000);
 }
 
 void MainWindow::importSettings()
@@ -315,7 +315,7 @@ void MainWindow::importSettings()
         return;
     }
     applySettings();
-    statusBar()->showMessage(tr("Settings imported."), 4000);
+    notify(tr("Settings imported."), 4000);
 }
 
 // ---------------------------------------------------------------- formats

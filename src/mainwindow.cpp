@@ -9,6 +9,8 @@
 #include "fileops.h"
 #include "metadata.h"
 #include "tools.h"
+#include "ui/controlbar.h"
+#include "ui/overlay.h"
 
 #include <climits>
 #include <utility>
@@ -142,6 +144,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     createPanels();
     createActions();
+    createChrome();
     m_view->setAccessibleName(tr("Image"));
     m_metadata->setAccessibleName(tr("Image properties"));
     applySettings();
@@ -204,6 +207,10 @@ MainWindow::MainWindow(QWidget *parent)
 MainWindow::~MainWindow()
 {
     windows().removeAll(this);
+    // Panels closing as the window goes would update overlays already deleted.
+    if (m_metadataDock)
+        disconnect(m_metadataDock, nullptr, this, nullptr);
+    m_controls = nullptr;
     m_cancelTools = true;
     for (QThreadPool *pool : {&m_scanPool, &m_decodePool, &m_toolPool}) {
         pool->clear();
@@ -520,12 +527,7 @@ void MainWindow::createActions()
         else
             startSlideshow();
     });
-    command(view, "escape", tr("Leave Slideshow or Full Screen"), {K(Qt::Key_Escape)}, [this] {
-        if (m_view->property("slideshow").toBool())
-            stopSlideshow();
-        else if (isFullScreen())
-            toggleFullScreen();
-    });
+    command(view, "escape", tr("Leave Slideshow or Full Screen"), {K(Qt::Key_Escape)}, [this] { escape(); });
     auto windowFlag = [this, view](const QString &id, const QString &text, Qt::WindowType flag) {
         QAction *action = command(view, id, text, {});
         action->setCheckable(true);
@@ -536,6 +538,25 @@ void MainWindow::createActions()
     };
     windowFlag("borderless", tr("&Borderless Window"), Qt::FramelessWindowHint);
     windowFlag("onTop", tr("Always on &Top"), Qt::WindowStaysOnTopHint);
+    // How much of the interface shows, and moving between its parts.
+    auto *pin = command(view, "pinControls", tr("Always Show &Controls"), {});
+    pin->setCheckable(true);
+    pin->setChecked(QSettings().value("ui/pinControls", false).toBool());
+    connect(pin, &QAction::toggled, this, [this](bool on) {
+        QSettings().setValue("ui/pinControls", on);
+        if (m_controls)
+            m_controls->setPinned(on);
+    });
+    auto *infoLine = command(view, "infoLine", tr("Show Info &Line"), {});
+    infoLine->setCheckable(true);
+    infoLine->setChecked(QSettings().value("ui/infoLine", true).toBool());
+    connect(infoLine, &QAction::toggled, this, [this](bool on) {
+        QSettings().setValue("ui/infoLine", on);
+        statusBar()->setVisible(on && !isFullScreen());
+        updateChrome();
+    });
+    command(view, "nextPane", tr("Next &Pane"), {K(Qt::Key_F6)}, [this] { focusPane(1); });
+    command(view, "previousPane", tr("Previous Pa&ne"), {K(Qt::SHIFT | Qt::Key_F6)}, [this] { focusPane(-1); });
     view->addSeparator();
 
     // Sorting and what a folder scan includes
@@ -642,7 +663,9 @@ void MainWindow::createActions()
     createBrowseExtras(file, edit, view, go, favorites, tools);
     createBatchExtras(file, edit, tools);
 
-    command(help, "commands", tr("&Find Command…"), {K(Qt::CTRL | Qt::SHIFT | Qt::Key_P)},
+    command(help, "shortcuts", tr("&Keyboard Shortcuts"), {K(Qt::Key_Question), K(Qt::Key_F1)},
+            [this] { openShortcutSheet(); });
+    command(help, "commands", tr("&Find Command…"), {K(Qt::CTRL | Qt::Key_K), K(Qt::CTRL | Qt::SHIFT | Qt::Key_P)},
             [this] { findCommand(); });
     if (!CommandLineTool::target().isEmpty()) { // where no installer provides the command
         command(help, "commandLineTool", tr("Install Command Line Tool…"), {},
@@ -652,17 +675,14 @@ void MainWindow::createActions()
     command(help, "about", tr("&About Revelio"), {}, [this] { about(); })
         ->setMenuRole(QAction::AboutRole);
 
-    auto *toolbar = addToolBar(tr("Toolbar"));
-    toolbar->setObjectName(QStringLiteral("toolbar"));
-    toolbar->setMovable(false);
-    toolbar->addActions({openAction, previous, next, fit, actual, rotate, info});
-    for (QAction *action : toolbar->actions()) {
-        QString tip = action->text();
-        tip.remove('&').remove(QStringLiteral("…"));
-        if (!action->shortcut().isEmpty())
-            tip += QStringLiteral(" (%1)").arg(action->shortcut().toString(QKeySequence::NativeText));
-        action->setToolTip(tip);
-    }
+    // The floating controls (createChrome) replace the toolbar of earlier versions.
+    Q_UNUSED(openAction)
+    Q_UNUSED(previous)
+    Q_UNUSED(next)
+    Q_UNUSED(fit)
+    Q_UNUSED(actual)
+    Q_UNUSED(rotate)
+    Q_UNUSED(info)
 }
 
 void MainWindow::applySettings()
@@ -679,7 +699,8 @@ void MainWindow::applySettings()
     if (QAction *action = findChild<QAction *>("colorManagement"))
         action->setChecked(managed);
     applyMemoryMode();
-    m_view->setScrollBars(settings.value("view/scrollBars", true).toBool());
+    Overlay::setAnimated(!m_powerSaving);
+    m_view->setScrollBars(settings.value("view/scrollBars", false).toBool());
     m_view->setBorder(settings.value("view/border", 0).toInt());
     const QColor accent(settings.value("view/accent").toString());
     QPalette palette = QGuiApplication::palette();
@@ -990,7 +1011,7 @@ void MainWindow::imageLoaded(const LoadResult &result)
         else
             m_playlist.previous();
         showCurrent();
-        statusBar()->showMessage(tr("Skipped %n unreadable file(s).", nullptr, m_skipped), 4000);
+        notify(tr("Skipped %n unreadable file(s).", nullptr, m_skipped), 4000);
         return;
     }
     m_stepDirection = 0;
@@ -1047,6 +1068,7 @@ void MainWindow::updateStatus()
         parts << tr("name: %1").arg(m_playlist.filter());
     m_status->setText(parts.join(QStringLiteral("   ")));
     refreshFileList();
+    updateChrome();
 }
 
 void MainWindow::updateHistogram()
@@ -1295,7 +1317,7 @@ void MainWindow::copyOrMove(bool move)
                 if (move)
                     forgetFile(path);
                 else
-                    statusBar()->showMessage(tr("Copied."), 3000);
+                    notify(tr("Copied."), 3000);
             }
             resume();
         });
@@ -1350,28 +1372,6 @@ void MainWindow::removeFile(bool permanently)
         });
 }
 
-void MainWindow::findCommand()
-{
-    QStringList names;
-    QHash<QString, QAction *> actions;
-    for (QAction *action : std::as_const(m_commands)) {
-        QString text = action->text();
-        text.remove('&');
-        names << text;
-        actions.insert(text, action);
-    }
-    names.sort();
-    QInputDialog dialog(this);
-    dialog.setWindowTitle(tr("Find Command"));
-    dialog.setLabelText(tr("Command:"));
-    dialog.setComboBoxItems(names);
-    dialog.setComboBoxEditable(true); // typing completes the name
-    if (dialog.exec() == QDialog::Accepted) {
-        if (QAction *action = actions.value(dialog.textValue()))
-            action->trigger();
-    }
-}
-
 // Nothing leaves the computer unless the user confirms.
 void MainWindow::openMap()
 {
@@ -1388,7 +1388,7 @@ void MainWindow::openMap()
 void MainWindow::showMap(const std::optional<std::pair<double, double>> &position)
 {
     if (!position) {
-        statusBar()->showMessage(tr("This image has no location data."), 4000);
+        notify(tr("This image has no location data."), 4000);
         return;
     }
     const QString url = QStringLiteral("https://www.openstreetmap.org/?mlat=%1&mlon=%2#map=15/%1/%2")
@@ -1450,12 +1450,12 @@ void MainWindow::saveCopy()
                                          if (!problem.isEmpty())
                                              QMessageBox::warning(this, tr("Save a Copy"), problem);
                                          else
-                                             statusBar()->showMessage(tr("Saved with metadata."), 6000);
+                                             notify(tr("Saved with metadata."), 6000);
                                      });
                     return;
                 }
             }
-            statusBar()->showMessage(
+            notify(
                 animated ? tr("Saved the current frame only. Metadata is not copied.")
                          : tr("Saved. Camera information (metadata) is not copied."),
                 6000);
@@ -1562,7 +1562,7 @@ void MainWindow::findDuplicates(bool similar)
     const QStringList files = m_playlist.files();
     if (files.isEmpty())
         return;
-    statusBar()->showMessage(tr("Comparing %n file(s)…", nullptr, files.size()));
+    notify(tr("Comparing %n file(s)…", nullptr, files.size()));
     const int tolerance = qBound(0, QSettings().value("tools/similarity", 6).toInt(), 20);
     m_toolPool.start([this, files, similar, tolerance] {
         const Duplicates::Groups groups =
@@ -1643,7 +1643,8 @@ void MainWindow::changeEvent(QEvent *event)
         const bool chrome = !isFullScreen();
         updateTabBar();
         menuBar()->setVisible(chrome);
-        statusBar()->setVisible(chrome);
+        statusBar()->setVisible(chrome && QSettings().value("ui/infoLine", true).toBool());
+        updateChrome();
         const auto toolbars = findChildren<QToolBar *>();
         for (QToolBar *toolbar : toolbars)
             toolbar->setVisible(chrome);
@@ -1670,6 +1671,9 @@ void MainWindow::about()
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    // The mouse over the image brings up the controls.
+    if (watched == m_view && event->type() == QEvent::MouseMove && m_controls)
+        m_controls->pulse();
     // Every window filters application events; only the target one acts.
     if (event->type() == QEvent::FileOpen && target() == this) {
         const QString path = static_cast<QFileOpenEvent *>(event)->file();

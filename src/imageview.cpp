@@ -42,6 +42,9 @@ ImageView::ImageView(QWidget *parent)
 {
     setMinimumSize(200, 150);
     setMouseTracking(true);
+    m_indicators.setSingleShot(true);
+    m_indicators.setInterval(900);
+    connect(&m_indicators, &QTimer::timeout, this, qOverload<>(&QWidget::update));
     setFocusPolicy(Qt::ClickFocus);
     m_hbar = new QScrollBar(Qt::Horizontal, this);
     m_vbar = new QScrollBar(Qt::Vertical, this);
@@ -179,6 +182,7 @@ void ImageView::clear(const QString &message)
     m_svg.reset();
     m_overlay.clear();
     m_message = message.isEmpty() ? tr("No image. Open a file or drop one here.") : message;
+    m_isPlaceholder = message.isEmpty();
     m_fit = m_preferredFit;
     m_zoom = 1.0;
     if (m_defaultZoom > 0.0) {
@@ -393,6 +397,12 @@ void ImageView::viewChanged()
         emit fullResolutionNeeded();
     }
     updateScrollBars();
+    // Without scroll bars, thin marks show for a moment where the view is in the image.
+    if (!m_scrollBars && hasImage()) {
+        const QRectF shown = imageTransform().mapRect(QRectF(QPointF(), QSizeF(imageSize())));
+        if (shown.width() > width() + 1.0 || shown.height() > height() + 1.0)
+            m_indicators.start();
+    }
     update();
     emit zoomChanged();
 }
@@ -503,6 +513,14 @@ void ImageView::setShowOriginal(bool original)
     viewChanged();
 }
 
+void ImageView::setPlaceholderHidden(bool hidden)
+{
+    if (m_placeholderHidden == hidden)
+        return;
+    m_placeholderHidden = hidden;
+    update();
+}
+
 void ImageView::setScrollBars(bool visible)
 {
     m_scrollBars = visible;
@@ -517,8 +535,10 @@ void ImageView::updateScrollBars()
         return;
     }
     const QRectF shown = imageTransform().mapRect(QRectF(QPointF(), QSizeF(imageSize())));
-    const int horizontal = qMax(0, int(std::ceil(shown.width() - width())));
-    const int vertical = qMax(0, int(std::ceil(shown.height() - height())));
+    // Within a pixel of fitting is fitting: rounding must not bring up a bar.
+    auto overflow = [](double extra) { return extra > 1.0 ? int(std::ceil(extra)) : 0; };
+    const int horizontal = overflow(shown.width() - width());
+    const int vertical = overflow(shown.height() - height());
     const int thickness = m_hbar->sizeHint().height();
     m_syncingBars = true;
     m_hbar->setRange(0, horizontal);
@@ -650,7 +670,11 @@ void ImageView::setPlaybackSpeed(double speed)
 void ImageView::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    if (m_background == Background::Light)
+    if (m_background == Background::Theme) {
+        // A shade deeper than the window, so that the image area reads as a canvas.
+        const QColor window = palette().color(QPalette::Window);
+        painter.fillRect(rect(), window.lightness() < 128 ? window.darker(135) : window.darker(106));
+    } else if (m_background == Background::Light)
         painter.fillRect(rect(), QColor(0xf2, 0xf2, 0xf2));
     else if (m_background == Background::Dark)
         painter.fillRect(rect(), QColor(0x1b, 0x1b, 0x1b));
@@ -658,8 +682,9 @@ void ImageView::paintEvent(QPaintEvent *)
         painter.fillRect(rect(), m_customColor);
 
     if (!hasImage()) {
-        painter.drawText(rect().adjusted(16, 16, -16, -16), Qt::AlignCenter | Qt::TextWordWrap,
-                         m_message);
+        if (!(m_placeholderHidden && m_isPlaceholder))
+            painter.drawText(rect().adjusted(16, 16, -16, -16), Qt::AlignCenter | Qt::TextWordWrap,
+                             m_message);
         return;
     }
 
@@ -772,6 +797,28 @@ void ImageView::paintEvent(QPaintEvent *)
         painter.setOpacity(m_fade->currentValue().toDouble());
         painter.drawPixmap(0, 0, m_fadeFrom);
         painter.setOpacity(1.0);
+    }
+
+    if (m_indicators.isActive()) {
+        const QRectF shown = imageTransform().mapRect(QRectF(QPointF(), QSizeF(imageSize())));
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(128, 128, 128, 170));
+        constexpr double kThickness = 4.0, kMargin = 5.0;
+        if (shown.width() > width() + 1.0) {
+            const double track = width() - 4 * kMargin;
+            const double length = qMax(24.0, track * width() / shown.width());
+            const double at = qBound(0.0, -shown.left() / (shown.width() - width()), 1.0) * (track - length);
+            painter.drawRoundedRect(QRectF(2 * kMargin + at, height() - kMargin - kThickness, length, kThickness),
+                                    kThickness / 2, kThickness / 2);
+        }
+        if (shown.height() > height() + 1.0) {
+            const double track = height() - 4 * kMargin;
+            const double length = qMax(24.0, track * height() / shown.height());
+            const double at = qBound(0.0, -shown.top() / (shown.height() - height()), 1.0) * (track - length);
+            painter.drawRoundedRect(QRectF(width() - kMargin - kThickness, 2 * kMargin + at, kThickness, length),
+                                    kThickness / 2, kThickness / 2);
+        }
     }
 
     if (!m_overlay.isEmpty()) {

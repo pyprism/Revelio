@@ -22,7 +22,12 @@
 #include <QUrl>
 #include <memory>
 
+class CommandPalette;
+class ControlBar;
 class HistogramWidget;
+class ShortcutSheet;
+class StartScreen;
+class Toast;
 class QAction;
 class QDockWidget;
 class QFileSystemWatcher;
@@ -83,6 +88,8 @@ public:
     // unless the user agrees (askFirst). The file is kept in a temporary folder.
     void openUrl(const QUrl &url, bool askFirst = true);
     static QList<MainWindow *> openWindows();
+    // A short message on the image (and in the status bar): seen in full screen too.
+    void notify(const QString &text, int milliseconds = 0);
     // One step of "Undo" for a file operation.
     struct UndoStep
     {
@@ -122,6 +129,12 @@ private:
     static void scheduleSessionSave(bool cancel = false);
     void restoreTabs(const QJsonObject &window);
     void downloadFinished(QNetworkReply *reply, const QUrl &url);
+    // The interface around the image: controls, messages, start screen, palette.
+    void createChrome();
+    void updateChrome();
+    void openShortcutSheet();
+    void focusPane(int step); // F6: the image, then each open panel, then the tabs
+    void escape();            // Esc closes the topmost thing
     void installCommandLineTool();
     void createViewExtras(QMenu *view, QMenu *animation);
     void createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu *go, QMenu *favorites,
@@ -263,5 +276,11 @@ private:
     QList<QAction *> m_sortActions;
     QAction *m_recursiveAction = nullptr;
     QAction *m_descendingAction = nullptr;
+    ControlBar *m_controls = nullptr;
+    Toast *m_toast = nullptr;
+    StartScreen *m_start = nullptr;
+    CommandPalette *m_palette = nullptr;
+    ShortcutSheet *m_sheet = nullptr;
+    QLabel *m_fileInfo = nullptr;
     QAction *m_shuffle = nullptr;
 };

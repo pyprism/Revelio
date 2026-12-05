@@ -10,6 +10,7 @@
 #include <QPixmap>
 #include <QPointF>
 #include <QRect>
+#include <QTimer>
 #include <QTransform>
 #include <QWidget>
 
@@ -76,6 +77,10 @@ public:
     qint64 animationDuration() const { return m_duration; }
     bool isAnimationPaused() const { return m_animator && m_animator->isPaused(); }
     QString message() const { return m_message; }
+    // "No image" with no reason given (nothing was opened), rather than an error.
+    bool showsPlaceholder() const { return !hasImage() && m_isPlaceholder; }
+    // Something else covers the empty view (the start screen): its text is not painted.
+    void setPlaceholderHidden(bool hidden);
     QTransform imageTransform() const; // image coordinates to widget coordinates
 
     void setFitMode(Fit mode);
@@ -155,6 +160,9 @@ private:
     std::shared_ptr<QSvgRenderer> m_svg;
     Animator *m_animator = nullptr;
     QString m_message;
+    bool m_isPlaceholder = true;
+    bool m_placeholderHidden = false;
+    QTimer m_indicators; // while running, where the view is in a large image shows
     QString m_overlay;
 
     Fit m_fit = Fit::Window;

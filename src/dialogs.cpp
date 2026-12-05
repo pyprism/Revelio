@@ -136,7 +136,7 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &actions, QWidget *parent)
         check(tr("Trackpad scrolling moves the image (Ctrl/Cmd + scroll zooms)"), "view/scrollPans",
               false),
         check(tr("Show scroll bars when the image is larger than the window"), "view/scrollBars",
-              true),
+              false),
         check(tr("Animate zooming"), "view/animatedZoom", false),
         check(tr("Remember the zoom level between runs"), "view/rememberZoom", false),
         check(tr("Fade between slideshow images"), "slideshow/fade", false),

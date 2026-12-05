@@ -128,7 +128,7 @@ void MainWindow::compareOverlay()
                                                         QFileInfo(first).absolutePath());
     if (second.isEmpty())
         return;
-    statusBar()->showMessage(tr("Reading images…"));
+    notify(tr("Reading images…"));
     m_decodePool.start([this, first, second] {
         const QImage a = overlayImage(first), b = overlayImage(second);
         QMetaObject::invokeMethod(this, [this, a, b, first, second] {
@@ -151,7 +151,7 @@ void MainWindow::compareEdited()
     if (!canActOnShownImage())
         return;
     if (!m_view->isTransformed()) {
-        statusBar()->showMessage(tr("Rotate or flip the image first."), 4000);
+        notify(tr("Rotate or flip the image first."), 4000);
         return;
     }
     const QString path = m_shownPath;
