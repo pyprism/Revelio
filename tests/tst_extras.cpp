@@ -606,11 +606,8 @@ private slots:
         window.show();
         window.open({dir.filePath("b.png")});
         QTRY_VERIFY(view(window)->hasImage());
-        QMenu *favorites = nullptr;
-        for (QAction *action : window.menuBar()->actions()) {
-            if (action->text().remove('&') == QLatin1String("Favorites"))
-                favorites = action->menu();
-        }
+        // Favorites live in the Go menu.
+        auto *favorites = window.findChild<QMenu *>(QStringLiteral("favoritesMenu"));
         QVERIFY(favorites);
         auto fire = [&](const QString &text) {
             emit favorites->aboutToShow();

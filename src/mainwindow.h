@@ -133,6 +133,7 @@ private:
     void downloadFinished(QNetworkReply *reply, const QUrl &url);
     // The interface around the image: controls, messages, start screen, palette.
     void createChrome();
+    void arrangeMenus(); // the menu bar, grouped by what each command is about
     void updateChrome();
     void openShortcutSheet();
     void focusPane(int step); // F6: the image, then each open panel, then the tabs

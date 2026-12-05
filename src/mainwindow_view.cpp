@@ -83,6 +83,7 @@ void MainWindow::createViewExtras(QMenu *view, QMenu *animation)
     checkable("clipping", tr("Highlight &Clipped Shadows and Highlights"),
               K(Qt::SHIFT | Qt::Key_C), [this](bool on) { m_view->setClipping(on); });
     auto *guideMenu = aids->addMenu(tr("&Guides"));
+    guideMenu->setObjectName(QStringLiteral("guidesMenu"));
     auto *guides = new QActionGroup(this);
     const std::pair<QString, ImageView::Guides> kinds[] = {
         {tr("None"), ImageView::Guides::None},

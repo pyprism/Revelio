@@ -10,6 +10,9 @@
 #include <QAction>
 #include <QApplication>
 #include <QDir>
+#include <QFile>
+#include <QMenu>
+#include <QMenuBar>
 #include <QImage>
 #include <QLinearGradient>
 #include <QPainter>
@@ -17,6 +20,8 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <functional>
 
 class ScreensTest : public QObject
 {
@@ -131,6 +136,39 @@ private slots:
             trigger(window, QStringLiteral("information"));
         }
         qApp->setPalette(original);
+    }
+
+    // The menus as text: every entry with its key, for reviewing their order and names.
+    void menus()
+    {
+        MainWindow window;
+        QString text;
+        std::function<void(QMenu *, int)> walk = [&](QMenu *menu, int depth) {
+            const auto actions = menu->actions();
+            for (QAction *action : actions) {
+                const QString indent(depth * 2, QLatin1Char(' '));
+                if (action->isSeparator()) {
+                    text += indent + QStringLiteral("----\n");
+                } else if (action->menu()) {
+                    text += indent + action->text() + QStringLiteral(" >\n");
+                    walk(action->menu(), depth + 1);
+                } else {
+                    text += indent + action->text();
+                    if (!action->shortcuts().isEmpty())
+                        text += QStringLiteral("    [") + action->shortcut().toString() + QLatin1Char(']');
+                    if (action->isCheckable())
+                        text += QStringLiteral("  (toggle)");
+                    text += QLatin1Char('\n');
+                }
+            }
+        };
+        for (QAction *top : window.menuBar()->actions()) {
+            text += top->text() + QLatin1Char('\n');
+            walk(top->menu(), 1);
+        }
+        QFile file(QDir(m_out).filePath(QStringLiteral("menus.txt")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(text.toUtf8());
     }
 };
 

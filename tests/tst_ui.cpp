@@ -14,7 +14,11 @@
 #include <QDockWidget>
 #include <QImage>
 #include <QLabel>
+#include <QContextMenuEvent>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
+#include <QTimer>
 #include <QListWidget>
 #include <QSettings>
 #include <QStandardPaths>
@@ -23,6 +27,8 @@
 #include <QTest>
 #include <QToolButton>
 #include <QTreeWidget>
+
+#include <functional>
 
 // The interface around the image: controls, messages, start screen, palette, keys.
 class UiTest : public QObject
@@ -292,6 +298,74 @@ private slots:
         QVERIFY(window.isFullScreen()); // one thing at a time
         action(window, QStringLiteral("escape"))->trigger();
         QTRY_VERIFY(!window.isFullScreen());
+    }
+
+    // ------------------------------------------------------------ menus
+
+    void everyCommandIsInExactlyOneMenu()
+    {
+        MainWindow window;
+        QHash<QAction *, int> found;
+        std::function<void(QMenu *)> walk = [&](QMenu *menu) {
+            const auto actions = menu->actions();
+            for (QAction *action : actions) {
+                if (action->menu())
+                    walk(action->menu());
+                else if (!action->isSeparator())
+                    ++found[action];
+            }
+        };
+        QStringList titles;
+        for (QAction *top : window.menuBar()->actions()) {
+            titles << top->text().remove('&');
+            walk(top->menu());
+        }
+        QCOMPARE(titles, QStringList({"File", "Edit", "View", "Image", "Go", "Tools", "Window", "Help"}));
+        // Every command that has a name, but Esc's (it closes whatever is on top).
+        const auto actions = window.findChildren<QAction *>();
+        QStringList missing, twice;
+        for (QAction *action : actions) {
+            const QString id = action->objectName();
+            if (id.isEmpty() || id.startsWith(QLatin1String("_q_")) || id == QLatin1String("escape")
+                || action->menu() || action->text().isEmpty())
+                continue;
+            if (action->property("defaults").isNull() && !id.contains(QLatin1Char('-'))
+                && !QStringList{"recursive", "hiddenFiles", "wrap", "shuffle", "fileList"}.contains(id))
+                continue; // not a command of the window (a widget's own action)
+            const int count = found.value(action);
+            if (count == 0)
+                missing << id;
+            else if (count > 1)
+                twice << id;
+        }
+        QVERIFY2(missing.isEmpty(), qPrintable("not in a menu: " + missing.join(", ")));
+        QVERIFY2(twice.isEmpty(), qPrintable("in two places: " + twice.join(", ")));
+    }
+
+    void rightClickOffersTheCommonCommands()
+    {
+        MainWindow window;
+        window.resize(700, 500);
+        window.show();
+        openFolder(window);
+        QStringList ids;
+        bool shown = false;
+        QTimer::singleShot(100, [&] {
+            // Read while it is open: the menu is gone once it closes.
+            if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+                shown = true;
+                for (QAction *action : menu->actions()) {
+                    if (!action->isSeparator())
+                        ids << action->objectName();
+                }
+                menu->close();
+            }
+        });
+        QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(50, 50), view(window)->mapToGlobal(QPoint(50, 50)));
+        QApplication::sendEvent(&window, &event);
+        QVERIFY(shown);
+        QVERIFY2(ids.size() <= 14, qPrintable(ids.join(", ")));
+        QVERIFY2(ids.contains("copyImage") && ids.contains("rotateRight") && ids.contains("commands"), qPrintable(ids.join(", ")));
     }
 
     void panelKeysFollowOnePattern()

@@ -149,7 +149,72 @@ void MainWindow::createChrome()
     if (QAction *loupe = findChild<QAction *>(QStringLiteral("loupe")))
         connect(loupe, &QAction::toggled, this, [this] { updateChrome(); });
 
+    arrangeMenus();
     updateChrome();
+}
+
+void MainWindow::arrangeMenus()
+{
+    // Each menu by its commands' names; "" is a separator, "@name" a submenu. Commands
+    // are created where their code is; here they are put where people look for them.
+    struct Menu
+    {
+        QString title;
+        QStringList items;
+    };
+    const QList<Menu> layout{
+        {tr("&File"),
+         {"open", "openFolder", "openUrl", "@recentMenu", "openInNewTab", "", "newWindow", "newTab", "",
+          "saveCopy", "print", "reload", "", "rename", "copyTo", "moveTo", "newFolder", "trash", "delete", "",
+          "reveal", "openExternal", "externalEditor", "openMap", "", "closeImage", "closeTab", "closeWindow",
+          "", "quit"}},
+        {tr("&Edit"),
+         {"undoFile", "", "copyImage", "copyFile", "copyPath", "copyName", "copyColor", "paste", "",
+          "selectAll", "invertSelection", "", "preferences", "importSettings", "exportSettings"}},
+        {tr("&View"),
+         {"fit", "fitWidth", "fitHeight", "actualSize", "zoomIn", "zoomOut", "zoomTo", "integerZoom",
+          "lockView", "@panMenu", "", "information", "histogram", "fileList", "", "fullScreen", "slideshow",
+          "", "pinControls", "infoLine"}},
+        {tr("&Image"),
+         {"rotateRight", "rotateLeft", "rotateHalf", "tilt", "flipH", "flipV", "resetTransform",
+          "showOriginal", "", "loupe", "clipping", "@guidesMenu", "clearSelection", "colorManagement", "",
+          "@animationMenu"}},
+        {tr("&Go"),
+         {"previous", "next", "first", "last", "random", "jump", "parent", "", "nextTab", "previousTab", "",
+          "@favoritesMenu", "", "@sortMenu", "recursive", "hiddenFiles", "wrap", "shuffle", "", "filter",
+          "advancedFilter", "clearFilters"}},
+        {tr("&Tools"),
+         {"compare", "compareEdited", "overlay", "toggleLast", "", "duplicates", "similar", "", "@batchMenu",
+          "shareResized", "exportList", "", "formats"}},
+        {tr("&Window"), {"borderless", "onTop", "", "nextPane", "previousPane"}},
+        {tr("&Help"), {"commands", "shortcuts", "", "commandLineTool", "about"}},
+    };
+
+    // The menus of before stay as owners of their actions; they leave the menu bar.
+    menuBar()->clear();
+    for (const Menu &spec : layout) {
+        QMenu *menu = menuBar()->addMenu(spec.title);
+        bool separate = false;
+        for (const QString &item : spec.items) {
+            if (item.isEmpty()) {
+                separate = !menu->isEmpty();
+                continue;
+            }
+            QAction *entry = nullptr;
+            if (item.startsWith(QLatin1Char('@'))) {
+                if (QMenu *sub = findChild<QMenu *>(item.mid(1)))
+                    entry = sub->menuAction();
+            } else {
+                entry = findChild<QAction *>(item);
+            }
+            if (!entry)
+                continue; // a command this platform or build does not have
+            if (separate)
+                menu->addSeparator();
+            separate = false;
+            menu->addAction(entry);
+        }
+    }
 }
 
 void MainWindow::notify(const QString &text, int milliseconds)

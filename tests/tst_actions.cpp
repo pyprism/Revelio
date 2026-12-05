@@ -256,9 +256,9 @@ private slots:
     void showsHiddenFilesAndRecent()
     {
         openFolder();
-        triggerText("Show Hidden Files");
+        triggerText("Show &Hidden Files");
         QTRY_VERIFY(status().contains("of 4"));
-        triggerText("Show Hidden Files");
+        triggerText("Show &Hidden Files");
         QTRY_VERIFY(status().contains("of 3"));
         QCOMPARE(QSettings().value("recent").toStringList().first(), m_dir.path());
     }

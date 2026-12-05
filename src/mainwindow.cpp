@@ -306,6 +306,7 @@ void MainWindow::createActions()
     auto *view = menuBar()->addMenu(tr("&View"));
     auto *go = menuBar()->addMenu(tr("&Go"));
     auto *favorites = menuBar()->addMenu(tr("F&avorites"));
+    favorites->setObjectName(QStringLiteral("favoritesMenu"));
     auto *tools = menuBar()->addMenu(tr("&Tools"));
     auto *help = menuBar()->addMenu(tr("&Help"));
     using K = QKeySequence;
@@ -316,6 +317,7 @@ void MainWindow::createActions()
     command(file, "openFolder", tr("Open &Folder…"), {K(Qt::CTRL | Qt::SHIFT | Qt::Key_O)},
             [this] { openFolderDialog(); });
     auto *recent = file->addMenu(tr("Open &Recent"));
+    recent->setObjectName(QStringLiteral("recentMenu"));
     connect(recent, &QMenu::aboutToShow, this, [this, recent] { fillRecentMenu(recent); });
     command(file, "newWindow", tr("&New Window"), {K(Qt::CTRL | Qt::Key_N)}, [] {
         auto *window = new MainWindow;
@@ -442,6 +444,7 @@ void MainWindow::createActions()
     const QString panNames[] = {tr("Pan Left"), tr("Pan Right"), tr("Pan Up"), tr("Pan Down")};
     const Qt::Key panKeys[] = {Qt::Key_Left, Qt::Key_Right, Qt::Key_Up, Qt::Key_Down};
     auto *panMenu = view->addMenu(tr("P&an"));
+    panMenu->setObjectName(QStringLiteral("panMenu"));
     for (int i = 0; i < 4; ++i) {
         command(panMenu, QLatin1String(pans[i].first), panNames[i], {K(Qt::SHIFT | panKeys[i])},
                 [this, delta = pans[i].second] { m_view->panBy(delta); });
@@ -468,10 +471,11 @@ void MainWindow::createActions()
             [this] { m_view->flipHorizontal(); });
     command(transform, "flipV", tr("Flip &Vertical"), {K(Qt::Key_V)},
             [this] { m_view->flipVertical(); });
-    command(transform, "resetTransform", tr("&Reset"), {K(Qt::Key_0)},
+    command(transform, "resetTransform", tr("&Reset Rotation and Flips"), {K(Qt::Key_0)},
             [this] { m_view->resetTransform(); });
 
     auto *animation = view->addMenu(tr("A&nimation and Pages"));
+    animation->setObjectName(QStringLiteral("animationMenu"));
     command(animation, "playPause", tr("&Play/Pause"), {K(Qt::Key_Space)}, [this] {
         if (m_view->isAnimated())
             m_view->togglePause();
@@ -561,6 +565,7 @@ void MainWindow::createActions()
 
     // Sorting and what a folder scan includes
     auto *sortMenu = view->addMenu(tr("So&rt By"));
+    sortMenu->setObjectName(QStringLiteral("sortMenu"));
     auto *keys = new QActionGroup(this);
     const QStringList names{tr("Name"), tr("Date Modified"), tr("File Size"),
                             tr("Date Created"), tr("Dimensions"), tr("File Type"),
@@ -584,13 +589,14 @@ void MainWindow::createActions()
     };
     m_descendingAction = toggle(sortMenu, tr("Descending"), m_options.descending,
                                 [this](bool on) { setDescending(on); });
-    m_recursiveAction = toggle(view, tr("Include Subfolders"), m_options.recursive,
+    m_recursiveAction = toggle(view, tr("Include &Subfolders"), m_options.recursive,
                                [this](bool on) { setRecursive(on); });
-    toggle(view, tr("Show Hidden Files"), m_options.hidden, [this](bool on) {
+    m_recursiveAction->setObjectName(QStringLiteral("recursive"));
+    toggle(view, tr("Show &Hidden Files"), m_options.hidden, [this](bool on) {
         m_options.hidden = on;
         QSettings().setValue("browse/hidden", on);
         rescan();
-    });
+    })->setObjectName(QStringLiteral("hiddenFiles"));
 
     // Go
     auto navigate = [this](void (Playlist::*move)()) {
@@ -636,12 +642,13 @@ void MainWindow::createActions()
             open({dir.absolutePath()});
     });
     go->addSeparator();
-    toggle(go, tr("Wrap Around at Ends"), QSettings().value("browse/wrap", true).toBool(),
+    toggle(go, tr("&Wrap Around at Ends"), QSettings().value("browse/wrap", true).toBool(),
            [this](bool on) {
                m_playlist.setWraps(on);
                QSettings().setValue("browse/wrap", on);
-           });
-    m_shuffle = toggle(go, tr("Shuffle"), false, [](bool) {});
+           })->setObjectName(QStringLiteral("wrap"));
+    m_shuffle = toggle(go, tr("Shu&ffle Slideshow"), false, [](bool) {});
+    m_shuffle->setObjectName(QStringLiteral("shuffle"));
 
     // Tools
     command(tools, "compare", tr("&Compare With…"), {}, [this] { compare(); });
@@ -1729,10 +1736,18 @@ void MainWindow::dropEvent(QDropEvent *event)
 
 void MainWindow::contextMenuEvent(QContextMenuEvent *event)
 {
+    // What is done most to the image at hand; everything else through the palette.
+    const QStringList withImage{"copyImage", "copyPath", "", "rotateRight", "rotateLeft", "flipH", "",
+                                "openExternal", "externalEditor", "reveal", "", "rename", "trash", "",
+                                "information", "fullScreen", "", "commands"};
+    const QStringList empty{"open", "openFolder", "paste", "", "commands"};
     QMenu menu(this);
-    const auto topLevel = menuBar()->actions();
-    for (QAction *action : topLevel)
-        menu.addAction(action);
+    for (const QString &id : m_view->hasImage() ? withImage : empty) {
+        if (id.isEmpty())
+            menu.addSeparator();
+        else if (QAction *action = findChild<QAction *>(id))
+            menu.addAction(action);
+    }
     menu.exec(event->globalPos());
 }
 

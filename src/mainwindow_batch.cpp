@@ -55,6 +55,7 @@ void MainWindow::createBatchExtras(QMenu *file, QMenu *edit, QMenu *tools)
     });
 
     auto *batch = tools->addMenu(tr("&Selected Files"));
+    batch->setObjectName(QStringLiteral("batchMenu"));
     batch->setToolTipsVisible(true);
     command(batch, "batchRename", tr("&Rename…"), {}, [this] { batchRename(); });
     command(batch, "batchCopy", tr("&Copy To…"), {}, [this] { batchCopyMove(false); });
