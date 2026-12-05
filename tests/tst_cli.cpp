@@ -211,6 +211,34 @@ private slots:
         QDir(data).removeRecursively();
     }
 
+    // The command for terminals: revelio.com on Windows, a script in the bundle on macOS.
+    void theTerminalCommandAnswers()
+    {
+#if defined(Q_OS_WIN)
+        const QString command = QStringLiteral(REVELIO_COMMAND);
+#elif defined(Q_OS_MACOS)
+        const QString command = QFileInfo(REVELIO_EXE).absolutePath() + "/../Resources/revelio";
+        QVERIFY2(QFileInfo(command).isExecutable(), qPrintable(command));
+#else
+        QSKIP("The Linux packages install the program itself as the command.");
+#endif
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        QTemporaryDir home;
+        QProcessEnvironment env = environment(home.path());
+        env.insert("QT_QPA_PLATFORM", "no-such-platform"); // no window is needed for these
+        QProcess process;
+        process.setProcessEnvironment(env);
+        process.start(command, {"--help"});
+        QVERIFY(process.waitForFinished(15000));
+        QCOMPARE(process.exitCode(), 0);
+        QVERIFY(QString::fromUtf8(process.readAllStandardOutput()).startsWith("Usage: revelio"));
+        process.start(command, {"--sort", "nmae"});
+        QVERIFY(process.waitForFinished(15000));
+        QCOMPARE(process.exitCode(), 2); // passed on
+        QVERIFY(QString::fromUtf8(process.readAllStandardError()).contains("Did you mean \"name\"?"));
+#endif
+    }
+
     void singleInstanceListensInThePrivateRuntimeFolder()
     {
 #if !defined(Q_OS_UNIX) || defined(Q_OS_MACOS)

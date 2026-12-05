@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Ashutosh Das
 
+#include "clitool.h"
 #include "commandline.h"
 #include "imageview.h"
 #include "mainwindow.h"
@@ -8,12 +9,14 @@
 #include <QAction>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QFile>
 #include <QFileOpenEvent>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
 #include <QMimeData>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -281,6 +284,55 @@ private slots:
         QJsonObject relative = request.toJson();
         relative[QStringLiteral("paths")] = QJsonArray{QStringLiteral("relative.png")};
         QVERIFY(Request::fromJson(relative)->paths.isEmpty());
+    }
+
+    // ------------------------------------------------------------ the terminal command
+
+    void anAppImageInstallsItsCommandInTheHomeFolder()
+    {
+#ifndef Q_OS_LINUX
+        QVERIFY(CommandLineTool::target().isEmpty()); // tests do not run from an app bundle
+#else
+        QTemporaryDir home;
+        const QByteArray oldHome = qgetenv("HOME"), oldImage = qgetenv("APPIMAGE");
+        const auto restore = qScopeGuard([&] {
+            qputenv("HOME", oldHome);
+            if (oldImage.isNull())
+                qunsetenv("APPIMAGE");
+            else
+                qputenv("APPIMAGE", oldImage);
+        });
+        qputenv("HOME", QFile::encodeName(home.path()));
+        qunsetenv("APPIMAGE");
+        QVERIFY(CommandLineTool::target().isEmpty()); // a package already installed the command
+        auto appImage = [&home](const QString &name) {
+            QFile file(home.filePath(name));
+            if (!file.open(QIODevice::WriteOnly))
+                return QString();
+            return file.fileName();
+        };
+        qputenv("APPIMAGE", QFile::encodeName(appImage("Revelio.AppImage")));
+        QCOMPARE(CommandLineTool::link(), home.path() + "/.local/bin/revelio");
+        QVERIFY(!CommandLineTool::isInstalled());
+        QCOMPARE(CommandLineTool::install(), QString());
+        QVERIFY(CommandLineTool::isInstalled());
+        QCOMPARE(QFileInfo(CommandLineTool::link()).symLinkTarget(), home.filePath("Revelio.AppImage"));
+
+        // A newer copy elsewhere takes the link over.
+        qputenv("APPIMAGE", QFile::encodeName(appImage("Newer.AppImage")));
+        QVERIFY(!CommandLineTool::isInstalled());
+        QCOMPARE(CommandLineTool::install(), QString());
+        QVERIFY(CommandLineTool::isInstalled());
+
+        // A command of the user's own is left alone.
+        QVERIFY(QFile::remove(CommandLineTool::link()));
+        QFile own(CommandLineTool::link());
+        QVERIFY(own.open(QIODevice::WriteOnly));
+        own.write("#!/bin/sh\n");
+        own.close();
+        QVERIFY(CommandLineTool::install().contains("left alone"));
+        QVERIFY(!QFileInfo(CommandLineTool::link()).isSymLink());
+#endif
     }
 
     // ------------------------------------------------------------ the window
