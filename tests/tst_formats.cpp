@@ -296,6 +296,10 @@ private slots:
         QVERIFY(ExtraFormats::readRadianceHdr(data, &error).isNull());
         QVERIFY(ExtraFormats::readRadianceHdr("#?RADIANCE\nFORMAT=32-bit_rle_xyze\n\n-Y 1 +X 1\n....", &error).isNull());
         QVERIFY(ExtraFormats::readRadianceHdr("plain text", &error).isNull());
+        // A few bytes claiming 300 megapixels are refused before anything is allocated.
+        data = hdrHeader("-Y 30000 +X 10000") + QByteArray::fromHex("0202" "2710") + QByteArray(8, char(255));
+        QVERIFY(ExtraFormats::readRadianceHdr(data, &error).isNull());
+        QVERIFY(error.contains("cut short"));
     }
 
     // ------------------------------------------------------------ Photoshop

@@ -229,11 +229,8 @@ QImage ExtraFormats::readDds(const QByteArray &data, QString *error)
         }
     }
 
-    QImage image(int(width), int(height), QImage::Format_RGBA8888);
-    if (image.isNull()) {
-        *error = tr("Not enough memory for the picture.");
-        return {};
-    }
+    // The picture is allocated only once the file is known to hold its data.
+    QImage image;
     if (kind == Rgb) {
         if (!(pixelFlags & 0x40) && !(pixelFlags & 0x2)) { // neither RGB nor luminance
             *error = tr("This DDS pixel format is not supported.");
@@ -246,6 +243,11 @@ QImage ExtraFormats::readDds(const QByteArray &data, QString *error)
         }
         if (size - offset < qint64(width) * height * bytes) {
             *error = tr("The file is cut short.");
+            return {};
+        }
+        image = QImage(int(width), int(height), QImage::Format_RGBA8888);
+        if (image.isNull()) {
+            *error = tr("Not enough memory for the picture.");
             return {};
         }
         const bool luminance = (pixelFlags & 0x20000) != 0;
@@ -275,6 +277,11 @@ QImage ExtraFormats::readDds(const QByteArray &data, QString *error)
     const quint32 blocksX = (width + 3) / 4, blocksY = (height + 3) / 4;
     if (size - offset < qint64(blocksX) * blocksY * blockBytes) {
         *error = tr("The file is cut short.");
+        return {};
+    }
+    image = QImage(int(width), int(height), QImage::Format_RGBA8888);
+    if (image.isNull()) {
+        *error = tr("Not enough memory for the picture.");
         return {};
     }
     for (quint32 by = 0; by < blocksY; ++by) {
@@ -369,6 +376,15 @@ QImage ExtraFormats::readRadianceHdr(const QByteArray &data, QString *error)
         return {};
     }
     const bool flipY = parts[0] == "+Y", flipX = parts[2] == "-X";
+    // The fewest bytes a row can take: flat, or run-length coded with runs of 127. A
+    // few bytes claiming a huge picture are refused before anything is allocated.
+    qint64 rowMinimum = qint64(width) * 4;
+    if (width >= 8 && width < 32768)
+        rowMinimum = qMin(rowMinimum, 4 + 4 * 2 * qint64((width + 126) / 127));
+    if (size - pos < rowMinimum * height) {
+        *error = tr("The file is cut short.");
+        return {};
+    }
 
     // Scanline by scanline into RGBE, then tone mapped.
     QByteArray rgbeLine(width * 4, 0);
@@ -515,6 +531,27 @@ QImage ExtraFormats::readPsd(const QByteArray &data, QString *error)
             return {};
         }
         qint64 cursor = table + rows * 2;
+        // Before memory is set aside for the planes: the rows must fit in the file, and
+        // each row kept must be long enough to give a full row (two bytes per 128 at best).
+        const qint64 rowBytes = qint64(width) * bytesPerSample;
+        const qint64 rowMinimum = 2 * ((rowBytes + 127) / 128);
+        qint64 total = 0;
+        bool tooShort = false;
+        for (int c = 0; c < channels; ++c) {
+            for (quint32 y = 0; y < height; ++y) {
+                const quint32 length = be16(p + table + (qint64(c) * height + y) * 2);
+                tooShort |= c < used && length < rowMinimum;
+                total += length;
+            }
+        }
+        if (cursor + total > size) {
+            *error = tr("The file is cut short.");
+            return {};
+        }
+        if (tooShort) {
+            *error = tr("The picture data is damaged.");
+            return {};
+        }
         for (int c = 0; c < channels; ++c) {
             QByteArray plane;
             const bool keep = c < used;
@@ -527,7 +564,6 @@ QImage ExtraFormats::readPsd(const QByteArray &data, QString *error)
                     return {};
                 }
                 if (keep) {
-                    const qint64 rowBytes = qint64(width) * bytesPerSample;
                     qint64 produced = 0;
                     const uchar *in = p + cursor, *end = in + length;
                     while (in < end && produced < rowBytes) {
