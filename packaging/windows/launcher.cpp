@@ -5,7 +5,7 @@
 // revelio.exe, as .com comes first in PATHEXT. revelio.exe is a windowed program, which
 // the terminal neither waits for nor shows the output of. This starts it with the
 // terminal's input and output, and waits: until it stops (help, a mistake, a file handed
-// to a window already open), passing on its exit status, or until its window is up.
+// to a window already open), passing on its exit status, or until its window shows.
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -27,6 +27,24 @@ HANDLE inheritable(DWORD which)
                          DUPLICATE_SAME_ACCESS))
         return nullptr;
     return copy;
+}
+
+struct Search
+{
+    DWORD process;
+    bool found;
+};
+
+BOOL CALLBACK findVisibleWindow(HWND window, LPARAM data)
+{
+    auto *search = reinterpret_cast<Search *>(data);
+    DWORD owner = 0;
+    GetWindowThreadProcessId(window, &owner);
+    if (owner == search->process && IsWindowVisible(window)) {
+        search->found = true;
+        return FALSE; // found: stop looking
+    }
+    return TRUE;
 }
 
 // What follows the program name on the command line, exactly as typed.
@@ -78,17 +96,18 @@ int wmain()
     }
     CloseHandle(process.hThread);
 
+    // Not WaitForInputIdle: it returns at once while the program has no message queue
+    // yet, that is, while it is still reading its arguments.
     DWORD status = 0;
     for (;;) {
-        if (WaitForSingleObject(process.hProcess, 0) == WAIT_OBJECT_0) {
+        if (WaitForSingleObject(process.hProcess, 50) == WAIT_OBJECT_0) {
             GetExitCodeProcess(process.hProcess, &status);
             break;
         }
-        const DWORD idle = WaitForInputIdle(process.hProcess, 100);
-        if (idle == 0)
-            break; // the window is up and waiting for the user
-        if (idle == WAIT_FAILED)
-            WaitForSingleObject(process.hProcess, 100); // not a window yet: do not spin
+        Search search{process.dwProcessId, false};
+        EnumWindows(findVisibleWindow, reinterpret_cast<LPARAM>(&search));
+        if (search.found)
+            break; // the window is up; the program goes on without the terminal
     }
     CloseHandle(process.hProcess);
     return int(status);
