@@ -118,13 +118,11 @@ private slots:
     {
         MainWindow window;
         window.show();
-        auto *toolbar = window.findChild<QToolBar *>();
         trigger(window, "F&ull Screen");
         QTRY_VERIFY(!window.menuBar()->isVisibleTo(&window));
-        QVERIFY(!toolbar->isVisibleTo(&window));
         QVERIFY(!window.statusBar()->isVisibleTo(&window));
         trigger(window, "Leave Slideshow or Full Screen");
-        QTRY_VERIFY(toolbar->isVisibleTo(&window));
+        QTRY_VERIFY(window.menuBar()->isVisibleTo(&window));
         QVERIFY(window.statusBar()->isVisibleTo(&window));
     }
 

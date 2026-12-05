@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Ashutosh Das
+
+// Pictures of the window in its main states, for reviewing the interface and for the
+// documentation. Only with REVELIO_SCREENSHOTS set to a folder; otherwise skipped.
+
+#include "imageview.h"
+#include "mainwindow.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QDir>
+#include <QImage>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+
+class ScreensTest : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_settings;
+    QTemporaryDir m_dir;
+    QString m_out;
+
+    static QImage picture(QColor top, QColor bottom)
+    {
+        QImage image(1600, 1000, QImage::Format_RGB32);
+        QPainter painter(&image);
+        QLinearGradient gradient(0, 0, 0, image.height());
+        gradient.setColorAt(0, top);
+        gradient.setColorAt(1, bottom);
+        painter.fillRect(image.rect(), gradient);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(255, 255, 255, 60));
+        painter.drawEllipse(QPoint(1150, 330), 140, 140);
+        painter.setBrush(QColor(20, 30, 40, 160));
+        painter.drawPolygon(QPolygon({QPoint(0, 1000), QPoint(520, 520), QPoint(900, 820),
+                                      QPoint(1200, 600), QPoint(1600, 1000)}));
+        return image;
+    }
+
+    void save(QWidget &window, const QString &name)
+    {
+        QTest::qWait(300); // let fades and the decode finish
+        QVERIFY(window.grab().save(QDir(m_out).filePath(name + QStringLiteral(".png"))));
+    }
+
+    static void trigger(QWidget &window, const QString &id)
+    {
+        if (auto *action = window.findChild<QAction *>(id))
+            action->trigger();
+    }
+
+private slots:
+    void initTestCase()
+    {
+        m_out = qEnvironmentVariable("REVELIO_SCREENSHOTS");
+        if (m_out.isEmpty())
+            QSKIP("Set REVELIO_SCREENSHOTS to a folder to take the pictures.");
+        QDir().mkpath(m_out);
+        QStandardPaths::setTestModeEnabled(true);
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.path());
+        QCoreApplication::setOrganizationName(QStringLiteral("RevelioTests"));
+        QCoreApplication::setApplicationName(QStringLiteral("RevelioTests"));
+        QSettings().clear();
+        QVERIFY(picture(QColor(40, 90, 160), QColor(240, 170, 90)).save(m_dir.filePath("dawn.jpg")));
+        QVERIFY(picture(QColor(20, 40, 50), QColor(90, 160, 120)).save(m_dir.filePath("forest.jpg")));
+        QVERIFY(picture(QColor(120, 60, 140), QColor(250, 210, 160)).save(m_dir.filePath("dusk.jpg")));
+    }
+
+    void states_data()
+    {
+        QTest::addColumn<bool>("dark");
+        QTest::newRow("light") << false;
+        QTest::newRow("dark") << true;
+    }
+
+    void states()
+    {
+        QFETCH(bool, dark);
+        const QPalette original = qApp->palette();
+        if (dark) {
+            QPalette palette;
+            palette.setColor(QPalette::Window, QColor(44, 44, 46));
+            palette.setColor(QPalette::WindowText, QColor(236, 236, 238));
+            palette.setColor(QPalette::Base, QColor(30, 30, 32));
+            palette.setColor(QPalette::Text, QColor(236, 236, 238));
+            palette.setColor(QPalette::Button, QColor(52, 52, 56));
+            palette.setColor(QPalette::ButtonText, QColor(236, 236, 238));
+            palette.setColor(QPalette::Highlight, QColor(10, 132, 255));
+            palette.setColor(QPalette::HighlightedText, Qt::white);
+            qApp->setPalette(palette);
+        }
+        const QString theme = dark ? QStringLiteral("dark-") : QStringLiteral("light-");
+        QSettings().setValue("recent", QStringList{m_dir.filePath("forest.jpg"), m_dir.path()});
+        {
+            MainWindow window;
+            window.resize(1100, 700);
+            window.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&window));
+            save(window, theme + QStringLiteral("01-start"));
+
+            window.open({m_dir.filePath("dawn.jpg")});
+            auto *view = window.findChild<ImageView *>();
+            QTRY_VERIFY(view->hasImage());
+            save(window, theme + QStringLiteral("02-image"));
+
+            QTest::mouseMove(view, view->rect().center());
+            QTest::mouseMove(view, view->rect().center() + QPoint(10, 10));
+            save(window, theme + QStringLiteral("03-controls"));
+
+            window.notify(QStringLiteral("Copied"));
+            save(window, theme + QStringLiteral("04-message"));
+
+            trigger(window, QStringLiteral("commands"));
+            QTest::keyClicks(QApplication::focusWidget(), QStringLiteral("rot"));
+            save(window, theme + QStringLiteral("05-palette"));
+            trigger(window, QStringLiteral("escape"));
+
+            trigger(window, QStringLiteral("shortcuts"));
+            save(window, theme + QStringLiteral("06-shortcuts"));
+            trigger(window, QStringLiteral("escape"));
+
+            trigger(window, QStringLiteral("information"));
+            save(window, theme + QStringLiteral("07-information"));
+            trigger(window, QStringLiteral("information"));
+        }
+        qApp->setPalette(original);
+    }
+};
+
+QTEST_MAIN(ScreensTest)
+#include "tst_screens.moc"

@@ -28,6 +28,7 @@
 #include <QTest>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 
 #ifdef Q_OS_WIN
 #define WIN32_LEAN_AND_MEAN
@@ -283,7 +284,7 @@ private slots:
         QCOMPARE(name(), QStringLiteral("a.png"));
         QTest::mouseDClick(view(), Qt::LeftButton);
         QTRY_VERIFY(m_window->isFullScreen());
-        QVERIFY(!m_window->findChild<QToolBar *>()->isVisible());
+        QVERIFY(!m_window->statusBar()->isVisible());
         trigger("escape");
         QTRY_VERIFY(!m_window->isFullScreen());
     }
@@ -370,12 +371,13 @@ private slots:
         });
         trigger("newFolder");
         QVERIFY(QFileInfo(dir.filePath("made")).isDir());
-        answer<QInputDialog>([](QInputDialog *dialog) {
-            dialog->setTextValue("Copy File Name");
-            dialog->accept();
-        });
+        // The command palette: type part of the name, Enter runs it.
         trigger("commands");
-        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("x.png"));
+        auto *field = m_window->findChild<QLineEdit *>(QStringLiteral("paletteField"));
+        QVERIFY(field && field->isVisible());
+        QTest::keyClicks(field, "copy file name");
+        QTest::keyClick(field, Qt::Key_Return);
+        QTRY_COMPARE(QApplication::clipboard()->text(), QStringLiteral("x.png"));
     }
 
     void readsGpsPositionAndHasTooltips()
@@ -387,9 +389,10 @@ private slots:
         QVERIFY(qAbs(position->second - 90.4) < 0.001);
 #endif
         QVERIFY(!gpsPosition(m_dir.filePath("a.png")).has_value());
-        const auto actions = m_window->findChild<QToolBar *>()->actions();
-        for (QAction *action : actions)
-            QVERIFY(!action->toolTip().isEmpty() && !action->toolTip().contains('&'));
+        const auto buttons = m_window->findChild<QWidget *>(QStringLiteral("controls"))->findChildren<QToolButton *>();
+        QVERIFY(!buttons.isEmpty());
+        for (QToolButton *button : buttons)
+            QVERIFY2(!button->toolTip().isEmpty() && !button->toolTip().contains('&'), qPrintable(button->objectName()));
     }
 
     void zoomsByPinchAndWheel()
@@ -417,9 +420,10 @@ private slots:
     void searchesMetadata()
     {
         openFolder();
-        auto *tree = m_window->findChild<QTreeWidget *>();
+        auto *panel = m_window->findChild<QDockWidget *>(QStringLiteral("metadata"));
+        auto *tree = panel->findChild<QTreeWidget *>();
         QTRY_VERIFY(tree->topLevelItemCount() > 3);
-        m_window->findChild<QLineEdit *>()->setText("Dimensions");
+        panel->findChild<QLineEdit *>()->setText("Dimensions");
         int visible = 0;
         for (int i = 0; i < tree->topLevelItemCount(); ++i)
             visible += !tree->topLevelItem(i)->isHidden();

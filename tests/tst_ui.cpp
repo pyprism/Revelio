@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2026 Ashutosh Das
+
+#include "imageview.h"
+#include "mainwindow.h"
+#include "ui/commandpalette.h"
+#include "ui/controlbar.h"
+#include "ui/overlay.h"
+#include "ui/shortcutsheet.h"
+#include "ui/startscreen.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QDockWidget>
+#include <QImage>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QStatusBar>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QToolButton>
+#include <QTreeWidget>
+
+// The interface around the image: controls, messages, start screen, palette, keys.
+class UiTest : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_settings;
+    QTemporaryDir m_dir; // a.png, b.png, c.png
+
+    static ImageView *view(const MainWindow &window) { return window.findChild<ImageView *>(); }
+    static QString status(const MainWindow &window)
+    {
+        return window.statusBar()->findChild<QLabel *>(QStringLiteral("status"))->text();
+    }
+    static QAction *action(const MainWindow &window, const QString &id)
+    {
+        return window.findChild<QAction *>(id);
+    }
+    static Overlay *overlay(const MainWindow &window, const QString &name)
+    {
+        return window.findChild<Overlay *>(name);
+    }
+    void openFolder(MainWindow &window)
+    {
+        window.open({m_dir.path()});
+        QTRY_VERIFY(view(window)->hasImage());
+        QTRY_COMPARE(status(window).left(6), QStringLiteral("1 of 3"));
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settings.path());
+        QCoreApplication::setOrganizationName(QStringLiteral("RevelioTests"));
+        QCoreApplication::setApplicationName(QStringLiteral("RevelioTests"));
+        QImage image(20, 20, QImage::Format_RGB32);
+        image.fill(Qt::green);
+        for (const char *name : {"a.png", "b.png", "c.png"})
+            QVERIFY(image.save(m_dir.filePath(QString::fromLatin1(name))));
+    }
+
+    void init()
+    {
+        QSettings().clear();
+        Overlay::setAnimated(false); // no waiting for fades
+    }
+
+    // ------------------------------------------------------------ messages
+
+    void messagesShowOnTheImageAlsoInFullScreen()
+    {
+        MainWindow window;
+        window.show();
+        auto *toast = window.findChild<Toast *>();
+        QVERIFY(toast);
+        window.notify(QStringLiteral("Copied"));
+        QCOMPARE(toast->text(), QStringLiteral("Copied"));
+        QVERIFY(toast->isVisible());
+        QCOMPARE(window.statusBar()->currentMessage(), QStringLiteral("Copied"));
+        action(window, QStringLiteral("fullScreen"))->trigger();
+        QTRY_VERIFY(window.isFullScreen());
+        window.notify(QStringLiteral("Still seen"));
+        QCOMPARE(toast->text(), QStringLiteral("Still seen"));
+        QVERIFY(toast->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!toast->isVisible(), 4000); // and goes away by itself
+    }
+
+    void keyboardZoomSaysHowFar()
+    {
+        MainWindow window;
+        window.show();
+        openFolder(window);
+        action(window, QStringLiteral("actualSize"))->trigger();
+        QTRY_COMPARE(window.findChild<Toast *>()->text(), QStringLiteral("Zoom 100%"));
+    }
+
+    // ------------------------------------------------------------ controls
+
+    void controlsComeWithTheMouseAndGo()
+    {
+        MainWindow window;
+        window.resize(800, 600);
+        window.show();
+        auto *controls = window.findChild<ControlBar *>();
+        QVERIFY(controls);
+        QTest::mouseMove(view(window), QPoint(100, 100));
+        QVERIFY(!controls->isVisible()); // nothing to control yet
+        openFolder(window);
+        QTest::mouseMove(view(window), QPoint(120, 120));
+        QTRY_VERIFY(controls->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!controls->isVisible(), 4000);
+        // Pinned, they stay.
+        action(window, QStringLiteral("pinControls"))->trigger();
+        QTRY_VERIFY(controls->isVisible());
+        QTest::qWait(2500);
+        QVERIFY(controls->isVisible());
+    }
+
+    void controlButtonsRunTheirCommands()
+    {
+        MainWindow window;
+        window.resize(800, 600);
+        window.show();
+        openFolder(window);
+        auto *controls = window.findChild<ControlBar *>();
+        QVERIFY(controls);
+        QToolButton *next = controls->findChild<QToolButton *>(QStringLiteral("next"));
+        QVERIFY(next);
+        QVERIFY(next->toolTip().startsWith(QStringLiteral("Next (")));
+        QCOMPARE(next->focusPolicy(), Qt::NoFocus); // the keys stay with the image
+        next->click();
+        QTRY_COMPARE(status(window).left(6), QStringLiteral("2 of 3"));
+        auto *info = controls->findChild<QToolButton *>(QStringLiteral("information"));
+        QVERIFY(info);
+        info->click();
+        QTRY_VERIFY(window.findChild<QDockWidget *>(QStringLiteral("metadata"))->isVisible());
+        QVERIFY(info->isChecked());
+    }
+
+    void infoLineShowsTheFacts()
+    {
+        MainWindow window;
+        window.show();
+        openFolder(window);
+        const QString facts = window.statusBar()->findChild<QLabel *>(QStringLiteral("fileInfo"))->text();
+        QVERIFY2(facts.contains(QStringLiteral("a.png")) && facts.contains(QStringLiteral("20 × 20")), qPrintable(facts));
+        // The pixel readout is for close inspection only.
+        auto *pixel = window.statusBar()->findChild<QLabel *>(QStringLiteral("pixel"));
+        QVERIFY(!pixel->isVisible());
+        action(window, QStringLiteral("information"))->trigger();
+        QTRY_VERIFY(pixel->isVisible());
+        // The info line can go.
+        action(window, QStringLiteral("infoLine"))->trigger();
+        QVERIFY(!window.statusBar()->isVisible());
+        QVERIFY(!QSettings().value("ui/infoLine").toBool());
+    }
+
+    // ------------------------------------------------------------ start screen
+
+    void anEmptyWindowOffersWhatToOpen()
+    {
+        QSettings().setValue("recent", QStringList{m_dir.filePath("b.png"), m_dir.filePath("gone.png")});
+        MainWindow window;
+        window.show();
+        auto *start = window.findChild<StartScreen *>();
+        QVERIFY(start);
+        QTRY_VERIFY(start->isVisible());
+        QCOMPARE(start->recentList()->count(), 1); // the missing one is left out
+        // Enter on a recent item opens it.
+        start->recentList()->setFocus();
+        start->recentList()->setCurrentRow(0);
+        QTest::keyClick(start->recentList(), Qt::Key_Return);
+        QTRY_VERIFY(view(window)->hasImage());
+        QVERIFY(!start->isVisible());
+        QCOMPARE(window.windowTitle(), QStringLiteral("b.png - Revelio"));
+        // Errors are still shown as messages, not as the start screen.
+        action(window, QStringLiteral("closeImage"))->trigger();
+        QTRY_VERIFY(!view(window)->hasImage());
+    }
+
+    // ------------------------------------------------------------ palette
+
+    void paletteRanksLikelyCommandsFirst()
+    {
+        QVERIFY(CommandPalette::score(QStringLiteral("rot"), QStringLiteral("Rotate Clockwise"))
+                > CommandPalette::score(QStringLiteral("rot"), QStringLiteral("Previous Tab")));
+        QVERIFY(CommandPalette::score(QStringLiteral("fs"), QStringLiteral("Full Screen"))
+                > CommandPalette::score(QStringLiteral("fs"), QStringLiteral("Find Similar Images Slowly")) - 100);
+        QCOMPARE(CommandPalette::score(QStringLiteral("xyz"), QStringLiteral("Rotate")), -1);
+        QVERIFY(CommandPalette::score(QStringLiteral("copy path"), QStringLiteral("Copy File Path")) > 0);
+    }
+
+    void paletteRunsCommandsAndGoesToImages()
+    {
+        MainWindow window;
+        window.show();
+        openFolder(window);
+        action(window, QStringLiteral("commands"))->trigger();
+        auto *palette = window.findChild<CommandPalette *>();
+        QVERIFY(palette->isVisible());
+        QCOMPARE(QApplication::focusWidget(), palette->field());
+        // A number goes to that image.
+        QTest::keyClicks(palette->field(), QStringLiteral("3"));
+        QVERIFY(palette->list()->item(0)->text().startsWith(QStringLiteral("Go to image 3")));
+        QTest::keyClick(palette->field(), Qt::Key_Return);
+        QTRY_COMPARE(status(window).left(6), QStringLiteral("3 of 3"));
+        QVERIFY(!palette->isRevealed());
+        // A command by part of its name; it is then offered first.
+        action(window, QStringLiteral("commands"))->trigger();
+        QTest::keyClicks(palette->field(), QStringLiteral("first"));
+        QTest::keyClick(palette->field(), Qt::Key_Return);
+        QTRY_COMPARE(status(window).left(6), QStringLiteral("1 of 3"));
+        action(window, QStringLiteral("commands"))->trigger();
+        QCOMPARE(palette->list()->item(0)->text(), QStringLiteral("First"));
+        // Esc closes it, and the keys belong to the image again.
+        QTest::keyClick(palette->field(), Qt::Key_Escape);
+        QVERIFY(!palette->isRevealed());
+        QTest::keyClick(&window, Qt::Key_Right);
+        QTRY_COMPARE(status(window).left(6), QStringLiteral("2 of 3"));
+    }
+
+    // ------------------------------------------------------------ keys
+
+    void shortcutSheetShowsTheKeysInUse()
+    {
+        MainWindow window;
+        window.show();
+        action(window, QStringLiteral("random"))->setShortcut(QKeySequence(QStringLiteral("Ctrl+9")));
+        action(window, QStringLiteral("shortcuts"))->trigger();
+        auto *sheet = window.findChild<ShortcutSheet *>();
+        QVERIFY(sheet->isVisible());
+        QString random;
+        QTreeWidget *tree = sheet->tree();
+        for (int g = 0; g < tree->topLevelItemCount(); ++g) {
+            for (int i = 0; i < tree->topLevelItem(g)->childCount(); ++i) {
+                QTreeWidgetItem *item = tree->topLevelItem(g)->child(i);
+                if (item->text(0) == QStringLiteral("Random Image"))
+                    random = item->text(1);
+            }
+        }
+        QVERIFY2(random.contains(QStringLiteral("9")), qPrintable(random));
+        QTest::keyClicks(sheet->field(), QStringLiteral("rotate"));
+        int shown = 0;
+        for (int g = 0; g < tree->topLevelItemCount(); ++g) {
+            for (int i = 0; i < tree->topLevelItem(g)->childCount(); ++i)
+                shown += tree->topLevelItem(g)->child(i)->isHidden() ? 0 : 1;
+        }
+        QVERIFY(shown >= 2 && shown < 10);
+        QTest::keyClick(sheet->field(), Qt::Key_Escape);
+        QVERIFY(!sheet->isRevealed());
+    }
+
+    void f6VisitsThePanelsAndEscReturns()
+    {
+        MainWindow window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        openFolder(window);
+        action(window, QStringLiteral("information"))->trigger();
+        auto *panel = window.findChild<QDockWidget *>(QStringLiteral("metadata"));
+        QTRY_VERIFY(panel->isVisible());
+        view(window)->setFocus();
+        action(window, QStringLiteral("nextPane"))->trigger();
+        QWidget *focus = QApplication::focusWidget();
+        QVERIFY(focus && panel->isAncestorOf(focus));
+        // In the panel the arrow keys move in its list, not through the images.
+        QTest::keyClick(focus, Qt::Key_Down);
+        QCOMPARE(status(window).left(6), QStringLiteral("1 of 3"));
+        action(window, QStringLiteral("escape"))->trigger();
+        QCOMPARE(QApplication::focusWidget(), view(window));
+        action(window, QStringLiteral("previousPane"))->trigger();
+        QVERIFY(panel->isAncestorOf(QApplication::focusWidget()));
+    }
+
+    void escapeClosesTheTopmostThingFirst()
+    {
+        MainWindow window;
+        window.show();
+        openFolder(window);
+        action(window, QStringLiteral("fullScreen"))->trigger();
+        QTRY_VERIFY(window.isFullScreen());
+        action(window, QStringLiteral("shortcuts"))->trigger();
+        action(window, QStringLiteral("escape"))->trigger();
+        QVERIFY(!window.findChild<ShortcutSheet *>()->isRevealed());
+        QVERIFY(window.isFullScreen()); // one thing at a time
+        action(window, QStringLiteral("escape"))->trigger();
+        QTRY_VERIFY(!window.isFullScreen());
+    }
+
+    void panelKeysFollowOnePattern()
+    {
+        MainWindow window;
+        QCOMPARE(action(window, QStringLiteral("information"))->shortcut(), QKeySequence(Qt::Key_I));
+        QCOMPARE(action(window, QStringLiteral("histogram"))->shortcut(), QKeySequence(Qt::Key_M));
+        QVERIFY(action(window, QStringLiteral("fileList"))->shortcuts().contains(QKeySequence(Qt::Key_B)));
+        QVERIFY(action(window, QStringLiteral("fileList"))->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_L)));
+        QVERIFY(action(window, QStringLiteral("commands"))->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_K)));
+    }
+};
+
+QTEST_MAIN(UiTest)
+#include "tst_ui.moc"

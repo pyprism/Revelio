@@ -35,6 +35,7 @@
 #include <QScopeGuard>
 #include <QTest>
 #include <QToolBar>
+#include <QToolButton>
 #include <QTreeWidget>
 
 // Damaged input must never crash or hang, and the interface must be usable with
@@ -217,9 +218,10 @@ private slots:
                 nameless << action->objectName();
         }
         QVERIFY2(nameless.isEmpty(), qPrintable(nameless.join(", ")));
-        for (QToolBar *bar : window.findChildren<QToolBar *>()) {
-            for (QAction *action : bar->actions())
-                QVERIFY2(!action->toolTip().isEmpty(), qPrintable(action->objectName()));
+        // The floating controls: every button has a tooltip and a name.
+        for (QToolButton *button : window.findChild<QWidget *>(QStringLiteral("controls"))->findChildren<QToolButton *>()) {
+            QVERIFY2(!button->toolTip().isEmpty(), qPrintable(button->objectName()));
+            QVERIFY2(!button->accessibleName().isEmpty(), qPrintable(button->objectName()));
         }
         for (QDockWidget *dock : window.findChildren<QDockWidget *>())
             QVERIFY2(!dock->windowTitle().isEmpty(), qPrintable(dock->objectName()));
