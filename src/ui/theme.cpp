@@ -39,7 +39,7 @@ QString css(const QColor &color)
 
 QFont tabular(QFont font)
 {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0) // font features came with Qt 6.7
     font.setFeature(QFont::Tag("tnum"), 1);
 #endif
     return font;

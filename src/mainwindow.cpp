@@ -700,6 +700,8 @@ void MainWindow::applySettings()
         action->setChecked(managed);
     applyMemoryMode();
     Overlay::setAnimated(!m_powerSaving);
+    if (!m_view->property("slideshow").toBool())
+        m_view->setTransitions(browsingFade(), 120);
     m_view->setScrollBars(settings.value("view/scrollBars", false).toBool());
     m_view->setBorder(settings.value("view/border", 0).toInt());
     const QColor accent(settings.value("view/accent").toString());
@@ -967,8 +969,10 @@ void MainWindow::showCurrent()
     m_shownPath = path;
     m_loadingFull = false;
     watchShownFile();
-    // Free the previous image first, unless its view settings are to be kept.
-    if (!m_view->property("slideshow").toBool() && !findChild<QAction *>("lockView")->isChecked())
+    // Free the previous image first, unless its view settings are to be kept, or it is to
+    // fade into the next one (then a slow load shows it with the busy line).
+    if (!m_view->property("slideshow").toBool() && !findChild<QAction *>("lockView")->isChecked()
+        && !(m_view->transitions() && m_view->hasImage()))
         m_view->clear(QString()); // a slow load shows the busy line, a quick one nothing
     m_metadata->clear();
     setWindowTitle(QStringLiteral("%1 - Revelio").arg(QFileInfo(path).fileName()));
@@ -1527,6 +1531,11 @@ void MainWindow::startSlideshow(std::chrono::milliseconds interval)
     m_slideshow.start(milliseconds);
 }
 
+bool MainWindow::browsingFade() const
+{
+    return QSettings().value("view/fade", true).toBool() && !m_powerSaving && !m_lowMemory;
+}
+
 void MainWindow::startSlideshowWhenReady()
 {
     if (!m_slideshowWhenReady || (m_scanPending && !m_directory.isEmpty()))
@@ -1542,7 +1551,7 @@ void MainWindow::stopSlideshow()
         return;
     m_slideshow.stop();
     m_view->setProperty("slideshow", false);
-    m_view->setTransitions(false);
+    m_view->setTransitions(browsingFade(), 120);
     m_view->setOverlay(QString());
     m_view->unsetCursor();
     if (m_slideshowEnteredFullScreen && isFullScreen())

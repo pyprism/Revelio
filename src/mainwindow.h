@@ -184,7 +184,7 @@ private:
     void copyFileToClipboard();
     void saveAllFrames();
     void frameContactSheet();
-    void applySettings();
+    Q_INVOKABLE void applySettings(); // invokable: tests apply settings as Preferences does
 
     void scan(const QString &directory, const QString &current);
     void rescan();
@@ -291,6 +291,8 @@ private:
     std::unique_ptr<QTemporaryDir> m_downloads;
     bool m_lowMemory = false;
     bool m_powerSaving = false;
+    // A short cross-fade from one image to the next, unless saving power or memory.
+    bool browsingFade() const;
 
     QList<QAction *> m_commands; // configurable shortcuts
     QList<QAction *> m_sortActions;

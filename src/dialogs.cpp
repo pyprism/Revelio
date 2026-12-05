@@ -302,6 +302,8 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &commands, QWidget *parent
     checks << check(viewing, tr("Trackpad scrolling moves the image"), "view/scrollPans", false,
                     tr("Zoom with Ctrl or ⌘ and scroll, or by pinching."))
            << check(viewing, tr("Show scroll bars when the image is larger than the window"), "view/scrollBars", false)
+           << check(viewing, tr("Fade from one image to the next"), "view/fade", true,
+                    tr("A short fade while browsing. Off in power saving and low memory modes."))
            << check(viewing, tr("Animate zooming"), "view/animatedZoom", false)
            << check(viewing, tr("Remember the zoom level between runs"), "view/rememberZoom", false);
 

@@ -65,8 +65,13 @@ public:
     bool loupe() const { return m_loupe; }
     void setClipping(bool clipping);
     bool clipping() const { return m_clipping; }
-    // Fades from the previous image to the next one.
-    void setTransitions(bool transitions) { m_transitions = transitions; }
+    // Fades from the previous image to the next one, in `milliseconds`.
+    void setTransitions(bool transitions, int milliseconds = 250)
+    {
+        m_transitions = transitions;
+        m_fadeDuration = milliseconds;
+    }
+    bool transitions() const { return m_transitions; }
     // Region chosen with Shift + drag, in image pixels; empty when there is none.
     QRect selection() const { return m_selection.toAlignedRect(); }
     void setSelection(const QRectF &region);
@@ -193,6 +198,7 @@ private:
     bool m_transitions = false;
     QPixmap m_fadeFrom;
     QVariantAnimation *m_fade = nullptr;
+    int m_fadeDuration = 250;
     QRectF m_selection;
     bool m_selecting = false;
     QPointF m_selectionStart;

@@ -89,7 +89,6 @@ void ImageView::setImage(const LoadResult &result)
         m_fadeFrom = grab();
         if (!m_fade) {
             m_fade = new QVariantAnimation(this);
-            m_fade->setDuration(250);
             m_fade->setStartValue(1.0);
             m_fade->setEndValue(0.0);
             connect(m_fade, &QVariantAnimation::valueChanged, this, [this] { update(); });
@@ -98,6 +97,7 @@ void ImageView::setImage(const LoadResult &result)
                 update();
             });
         }
+        m_fade->setDuration(m_fadeDuration);
         m_fade->start();
     }
     const double zoom = m_zoom;
