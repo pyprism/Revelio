@@ -18,6 +18,7 @@
 #include <QBuffer>
 #include <QFile>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTemporaryFile>
 #include <QUrl>
 
@@ -26,11 +27,21 @@ namespace {
 QString serverName()
 {
     // One server per user.
-    return QStringLiteral("revelio-%1").arg(qHash(QDir::homePath(), size_t(0)));
+    const QString name = QStringLiteral("revelio-%1").arg(qHash(QDir::homePath(), size_t(0)));
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+    // Not in the shared /tmp, where another user could take the name first, but in the
+    // runtime folder only this user can enter. Without one there is no single instance.
+    const QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    return runtime.isEmpty() ? QString() : QDir(runtime).filePath(name);
+#else
+    return name; // macOS: in the user's own temporary folder. Windows: a named pipe.
+#endif
 }
 
 bool sendToRunningInstance(const QStringList &paths)
 {
+    if (serverName().isEmpty())
+        return false;
     QLocalSocket socket;
     socket.connectToServer(serverName());
     if (!socket.waitForConnected(500))
@@ -43,6 +54,8 @@ bool sendToRunningInstance(const QStringList &paths)
 
 void listen(QLocalServer &server)
 {
+    if (serverName().isEmpty())
+        return;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     QLocalServer::removeServer(serverName()); // left behind by a crash
     if (!server.listen(serverName()))
