@@ -422,13 +422,19 @@ private slots:
         openFolder();
         auto *panel = m_window->findChild<QDockWidget *>(QStringLiteral("metadata"));
         auto *tree = panel->findChild<QTreeWidget *>();
-        QTRY_VERIFY(tree->topLevelItemCount() > 3);
+        // Rows grouped in sections: File first.
+        QTRY_VERIFY(tree->topLevelItemCount() >= 2);
+        QCOMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("File"));
+        auto *name = tree->topLevelItem(0)->child(0);
         panel->findChild<QLineEdit *>()->setText("Dimensions");
         int visible = 0;
-        for (int i = 0; i < tree->topLevelItemCount(); ++i)
-            visible += !tree->topLevelItem(i)->isHidden();
+        for (int s = 0; s < tree->topLevelItemCount(); ++s) {
+            for (int i = 0; i < tree->topLevelItem(s)->childCount(); ++i)
+                visible += !tree->topLevelItem(s)->child(i)->isHidden();
+        }
         QCOMPARE(visible, 1);
-        emit tree->itemDoubleClicked(tree->topLevelItem(0), 1);
+        QVERIFY(tree->topLevelItem(0)->isHidden()); // a section with nothing found goes
+        emit tree->itemDoubleClicked(name, 1);
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("a.png"));
     }
 

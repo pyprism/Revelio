@@ -133,7 +133,16 @@ private slots:
 
             trigger(window, QStringLiteral("information"));
             save(window, theme + QStringLiteral("07-information"));
-            trigger(window, QStringLiteral("information"));
+            trigger(window, QStringLiteral("histogram"));
+            trigger(window, QStringLiteral("fileList"));
+            QTest::qWait(600); // thumbnails
+            save(window, theme + QStringLiteral("08-panels"));
+            trigger(window, QStringLiteral("fileListGrid"));
+            QTest::qWait(400);
+            save(window, theme + QStringLiteral("09-grid"));
+            trigger(window, QStringLiteral("fileListGrid"));
+            for (const char *id : {"information", "histogram", "fileList"})
+                trigger(window, QString::fromLatin1(id));
         }
         qApp->setPalette(original);
     }

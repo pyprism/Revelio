@@ -6,11 +6,13 @@
 #include "ui/commandpalette.h"
 #include "ui/controlbar.h"
 #include "ui/overlay.h"
+#include "ui/panelheader.h"
 #include "ui/shortcutsheet.h"
 #include "ui/startscreen.h"
 
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QDockWidget>
 #include <QImage>
 #include <QLabel>
@@ -19,6 +21,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QTimer>
+#include <QListView>
 #include <QListWidget>
 #include <QSettings>
 #include <QStandardPaths>
@@ -366,6 +369,80 @@ private slots:
         QVERIFY(shown);
         QVERIFY2(ids.size() <= 14, qPrintable(ids.join(", ")));
         QVERIFY2(ids.contains("copyImage") && ids.contains("rotateRight") && ids.contains("commands"), qPrintable(ids.join(", ")));
+    }
+
+    // ------------------------------------------------------------ panels
+
+    void informationComesInSections()
+    {
+        MainWindow window;
+        window.show();
+        openFolder(window);
+        action(window, QStringLiteral("information"))->trigger();
+        auto *panel = window.findChild<QDockWidget *>(QStringLiteral("metadata"));
+        auto *tree = panel->findChild<QTreeWidget *>();
+        QTRY_VERIFY(tree->topLevelItemCount() >= 2);
+        QCOMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("File"));
+        QCOMPARE(tree->topLevelItem(1)->text(0), QStringLiteral("Image"));
+        for (int s = 0; s < tree->topLevelItemCount(); ++s) {
+            QTreeWidgetItem *section = tree->topLevelItem(s);
+            QVERIFY(!(section->flags() & Qt::ItemIsSelectable)); // titles are not values
+            QCOMPARE(section->isExpanded(), section->text(0) != QStringLiteral("All Metadata"));
+        }
+        // Enter on a row copies it, and says what was copied.
+        QTreeWidgetItem *size = nullptr;
+        for (int i = 0; i < tree->topLevelItem(1)->childCount(); ++i) {
+            if (tree->topLevelItem(1)->child(i)->text(0) == QStringLiteral("Dimensions"))
+                size = tree->topLevelItem(1)->child(i);
+        }
+        QVERIFY(size);
+        emit tree->itemActivated(size, 0);
+        QCOMPARE(QApplication::clipboard()->text(), size->text(1));
+        QCOMPARE(window.findChild<Toast *>()->text(), QStringLiteral("Copied Dimensions"));
+    }
+
+    void panelsShareOneHeader()
+    {
+        MainWindow window;
+        window.show();
+        openFolder(window);
+        for (const char *id : {"information", "histogram", "fileList"})
+            action(window, QString::fromLatin1(id))->trigger();
+        for (QDockWidget *dock : window.findChildren<QDockWidget *>()) {
+            QVERIFY2(qobject_cast<PanelHeader *>(dock->titleBarWidget()), qPrintable(dock->objectName()));
+        }
+        auto *histogram = window.findChild<QDockWidget *>(QStringLiteral("histogram"));
+        QTRY_VERIFY(histogram->isVisible());
+        histogram->findChild<QToolButton *>(QStringLiteral("panelClose"))->click();
+        QTRY_VERIFY(!histogram->isVisible());
+        QVERIFY(!action(window, QStringLiteral("histogram"))->isChecked());
+    }
+
+    void fileListShowsThumbnailsAndAGrid()
+    {
+        MainWindow window;
+        window.resize(900, 600);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        openFolder(window);
+        action(window, QStringLiteral("fileList"))->trigger();
+        auto *dock = window.findChild<QDockWidget *>(QStringLiteral("filelist"));
+        auto *list = dock->findChild<QListWidget *>();
+        QTRY_COMPARE(list->count(), 3);
+        QTRY_VERIFY(list->item(0)->data(Qt::UserRole + 1).toBool()); // its thumbnail came
+        QCOMPARE(list->viewMode(), QListView::ListMode);
+        // As a grid, from the panel's own button or Shift+B.
+        dock->findChild<QToolButton *>(QStringLiteral("fileListLayout"))->click();
+        QCOMPARE(list->viewMode(), QListView::IconMode);
+        QVERIFY(QSettings().value("ui/fileListGrid").toBool());
+        // In the grid the arrows move between cells, not through the images.
+        list->setFocus();
+        list->setCurrentRow(0);
+        QTest::keyClick(list, Qt::Key_Right);
+        QCOMPARE(list->currentRow(), 1);
+        QCOMPARE(status(window).left(6), QStringLiteral("1 of 3"));
+        action(window, QStringLiteral("fileListGrid"))->trigger();
+        QCOMPARE(list->viewMode(), QListView::ListMode);
     }
 
     void panelKeysFollowOnePattern()
