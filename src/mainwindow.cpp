@@ -1643,9 +1643,7 @@ void MainWindow::about()
         tr("<h3>Revelio %1</h3>"
            "<p>Lightweight, memory-efficient image viewer.</p>"
            "<p>Copyright © 2026 Ashutosh Das<br>"
-           "License: GNU GPL version 2 or any later version. No warranty.</p>"
-           "<p>Icon by <a href=\"https://www.flaticon.com/free-icon/gallery_10054280\">"
-           "Azland Studio on Flaticon</a>.</p>")
+           "License: GNU GPL version 2 or any later version. No warranty.</p>")
             .arg(QApplication::applicationVersion()));
 }
 
