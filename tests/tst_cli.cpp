@@ -66,9 +66,69 @@ private slots:
         QTemporaryDir home;
         QProcess process;
         process.setProcessEnvironment(environment(home.path()));
-        process.start(REVELIO_EXE, {"--sort", "bogus"});
+        process.start(REVELIO_EXE, {"--sort", "nmae"});
+        QVERIFY(process.waitForFinished(15000));
+        QCOMPARE(process.exitCode(), 2); // a usage error
+        const QString error = QString::fromUtf8(process.readAllStandardError());
+        QVERIFY2(error.contains("revelio: unknown sort field \"nmae\". Did you mean \"name\"?"), qPrintable(error));
+        QVERIFY2(error.contains("Valid fields"), qPrintable(error));
+    }
+
+    // Help, the version and mistakes need no display: with a platform that does not
+    // exist, building the GUI would fail.
+    void answersWithoutADisplay()
+    {
+        QTemporaryDir home;
+        QProcessEnvironment env = environment(home.path());
+        env.insert("QT_QPA_PLATFORM", "no-such-platform");
+        env.remove("DISPLAY");
+        env.remove("WAYLAND_DISPLAY");
+        QProcess process;
+        process.setProcessEnvironment(env);
+        process.start(REVELIO_EXE, {"--help"});
+        QVERIFY(process.waitForFinished(15000));
+        QCOMPARE(process.exitCode(), 0);
+        const QString help = QString::fromUtf8(process.readAllStandardOutput());
+        QVERIFY2(help.startsWith("Usage: revelio"), qPrintable(help));
+        QVERIFY2(help.contains("Examples:"), qPrintable(help));
+
+        process.start(REVELIO_EXE, {"--version"});
+        QVERIFY(process.waitForFinished(15000));
+        QCOMPARE(process.exitCode(), 0);
+        QVERIFY(QString::fromUtf8(process.readAllStandardOutput()).startsWith("Revelio "));
+
+        process.start(REVELIO_EXE, {"--fulscreen", "a.png"});
+        QVERIFY(process.waitForFinished(15000));
+        QCOMPARE(process.exitCode(), 2);
+        const QString error = QString::fromUtf8(process.readAllStandardError());
+        QVERIFY2(error.contains("revelio: unknown option --fulscreen."), qPrintable(error));
+        QVERIFY2(error.contains("Did you mean --fullscreen?"), qPrintable(error));
+    }
+
+    void missingFilesAreReported()
+    {
+        QTemporaryDir home;
+        QProcessEnvironment env = environment(home.path());
+        env.insert("QT_FORCE_STDERR_LOGGING", "1"); // as if stderr were a terminal
+        QProcess process;
+        process.setProcessEnvironment(env);
+        // Nothing to open: no window, and a failure.
+        process.start(REVELIO_EXE, {home.filePath("missing.png")});
         QVERIFY(process.waitForFinished(15000));
         QCOMPARE(process.exitCode(), 1);
+        QVERIFY(QString::fromUtf8(process.readAllStandardError()).contains("missing.png: no such file"));
+
+        // Something else to open: a warning, and the window.
+        QFile image(home.filePath("a.png"));
+        QVERIFY(image.open(QIODevice::WriteOnly));
+        image.write(png());
+        image.close();
+        process.start(REVELIO_EXE, {home.filePath("missing.png"), image.fileName()});
+        QVERIFY(!process.waitForFinished(2500));
+        QCOMPARE(process.state(), QProcess::Running);
+        process.kill();
+        process.waitForFinished(5000);
+        QVERIFY(QString::fromUtf8(process.readAllStandardError()).contains("skipping"));
     }
 
     void standardInputThatIsNotAnImageIsRefused()
@@ -175,6 +235,21 @@ private slots:
         QVERIFY(second.waitForFinished(10000));
         QCOMPARE(second.exitCode(), 0);
         QCOMPARE(first.state(), QProcess::Running);
+
+        // An image on standard input lives only as long as its own process: it is not
+        // handed over, and that process keeps its own window.
+        QProcess piped;
+        piped.setProcessEnvironment(env);
+        piped.start(REVELIO_EXE, {"-"});
+        QVERIFY(piped.waitForStarted());
+        piped.write(png());
+        piped.closeWriteChannel();
+        QVERIFY(!piped.waitForFinished(2500));
+        QCOMPARE(piped.state(), QProcess::Running);
+        piped.kill();
+        piped.waitForFinished(5000);
+        QVERIFY(!sockets().isEmpty()); // the first window's socket is still there
+
         first.kill();
         first.waitForFinished(5000);
 #endif
