@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Ashutosh Das
 
+#include "dialogs.h"
 #include "imageview.h"
 #include "mainwindow.h"
 #include "ui/commandpalette.h"
@@ -12,18 +13,23 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QDockWidget>
 #include <QImage>
+#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QContextMenuEvent>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QTableWidget>
 #include <QTimer>
 #include <QListView>
 #include <QListWidget>
+#include <QPushButton>
 #include <QSettings>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTemporaryDir>
@@ -483,6 +489,77 @@ private slots:
         QCOMPARE(status(window).left(6), QStringLiteral("1 of 3"));
         action(window, QStringLiteral("fileListGrid"))->trigger();
         QCOMPARE(list->viewMode(), QListView::ListMode);
+    }
+
+    // ------------------------------------------------------------ preferences
+
+    void preferencesAreFoundBySearch()
+    {
+        MainWindow window;
+        const QList<QAction *> actions{action(window, QStringLiteral("next")), action(window, QStringLiteral("previous")),
+                                       action(window, QStringLiteral("random"))};
+        SettingsDialog dialog(actions);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowActive(&dialog));
+        auto *search = dialog.findChild<QLineEdit *>(QStringLiteral("preferencesSearch"));
+        auto *categories = dialog.findChild<QListWidget *>(QStringLiteral("categories"));
+        QCOMPARE(QApplication::focusWidget(), search);
+        QStringList names;
+        for (int i = 0; i < categories->count(); ++i)
+            names << categories->item(i)->text();
+        QCOMPARE(names, QStringList({"Appearance", "Viewing", "Slideshow", "Files", "Startup", "Performance", "Tools",
+                                     "Keyboard"}));
+        auto shown = [categories] {
+            QStringList list;
+            for (int i = 0; i < categories->count(); ++i) {
+                if (!categories->item(i)->isHidden())
+                    list << categories->item(i)->text();
+            }
+            return list;
+        };
+        // By a word of a setting, of its explanation, or of a command.
+        QTest::keyClicks(search, QStringLiteral("preload"));
+        QCOMPARE(shown(), QStringList({"Performance"}));
+        QCOMPARE(categories->currentItem()->text(), QStringLiteral("Performance"));
+        QVERIFY(dialog.findChild<QCheckBox *>(QStringLiteral("cache/preload"))->isVisible());
+        QVERIFY(!dialog.findChild<QCheckBox *>(QStringLiteral("memory/power"))->isVisible());
+        search->setText(QStringLiteral("random"));
+        QCOMPARE(shown(), QStringList({"Slideshow", "Keyboard"}));
+        auto *table = dialog.findChild<QTableWidget *>(QStringLiteral("shortcutTable"));
+        QVERIFY(table->isRowHidden(0) && !table->isRowHidden(2));
+        // ↓ moves to the next category found; Esc clears before it closes.
+        QTest::keyClick(search, Qt::Key_Down);
+        QCOMPARE(categories->currentItem()->text(), QStringLiteral("Keyboard"));
+        QTest::keyClick(search, Qt::Key_Escape);
+        QVERIFY(search->text().isEmpty());
+        QVERIFY(dialog.isVisible());
+        QCOMPARE(shown().size(), 8);
+        search->setText(QStringLiteral("zzzz"));
+        QVERIFY(dialog.findChild<QLabel *>(QStringLiteral("noMatch"))->isVisible());
+        // Enter goes into the page; the category is remembered for next time.
+        search->setText(QStringLiteral("interval"));
+        QTest::keyClick(search, Qt::Key_Return);
+        QVERIFY(dialog.isVisible()); // Enter did not accept the dialog
+        QCOMPARE(QApplication::focusWidget(), dialog.findChild<QSpinBox *>(QStringLiteral("slideshow/interval")));
+        QCOMPARE(QSettings().value("ui/preferencesPage").toInt(), 2);
+    }
+
+    void preferencesWarnOfKeyConflictsAsTheyHappen()
+    {
+        MainWindow window;
+        const QList<QAction *> actions{action(window, QStringLiteral("next")), action(window, QStringLiteral("random"))};
+        SettingsDialog dialog(actions);
+        dialog.show();
+        auto *note = dialog.findChild<QLabel *>(QStringLiteral("conflict"));
+        QVERIFY(note->text().isEmpty());
+        auto edits = dialog.findChildren<QKeySequenceEdit *>();
+        QCOMPARE(edits.size(), 2);
+        edits.at(1)->setKeySequence(QKeySequence(Qt::Key_Right)); // Random takes Next's key
+        QVERIFY2(note->text().contains(QStringLiteral("Next")) && note->text().contains(QStringLiteral("Random")),
+                 qPrintable(note->text()));
+        dialog.findChild<QPushButton *>(QStringLiteral("resetKeys"))->click();
+        QCOMPARE(edits.at(1)->keySequence(), QKeySequence(Qt::Key_X));
+        QVERIFY(note->text().isEmpty());
     }
 
     void panelKeysFollowOnePattern()

@@ -4,6 +4,7 @@
 // Pictures of the window in its main states, for reviewing the interface and for the
 // documentation. Only with REVELIO_SCREENSHOTS set to a folder; otherwise skipped.
 
+#include "dialogs.h"
 #include "imageview.h"
 #include "mainwindow.h"
 
@@ -19,6 +20,8 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QTest>
 
 #include <functional>
@@ -148,6 +151,23 @@ private slots:
             trigger(window, QStringLiteral("fileListGrid"));
             for (const char *id : {"information", "histogram", "fileList"})
                 trigger(window, QString::fromLatin1(id));
+
+            {
+                QSettings().setValue("ui/preferencesPage", 0);
+                QList<QAction *> commands; // what Preferences lists: the commands, in their order
+                for (QAction *action : window.findChildren<QAction *>()) {
+                    if (action->property("defaults").isValid())
+                        commands << action;
+                }
+                SettingsDialog dialog(commands, &window);
+                dialog.show();
+                save(dialog, theme + QStringLiteral("11-preferences"));
+                dialog.findChild<QLineEdit *>(QStringLiteral("preferencesSearch"))->setText(QStringLiteral("memory"));
+                save(dialog, theme + QStringLiteral("12-preferences-search"));
+                dialog.findChild<QLineEdit *>(QStringLiteral("preferencesSearch"))->clear();
+                dialog.findChild<QListWidget *>(QStringLiteral("categories"))->setCurrentRow(7);
+                save(dialog, theme + QStringLiteral("13-preferences-keys"));
+            }
         }
         qApp->setPalette(original);
     }
