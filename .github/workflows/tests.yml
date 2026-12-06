@@ -62,3 +62,30 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir build --output-on-failure --timeout 300 || { for f in build/testlogs/*.log; do echo "::group::$f"; cat "$f"; echo "::endgroup::"; done; exit 1; }
+
+  bench:
+    # Timings on a Release build, as the packages are built. They are printed for
+    # comparison between runs; a slow shared runner must not fail the workflow.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    name: bench-macos-release
+    runs-on: macos-15
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: brew install ninja qt exiv2
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
+
+      - name: Build
+        run: cmake --build build --parallel --target tst_bench
+
+      - name: Bench
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: build/tests/tst_bench -v1 | grep -E 'QINFO|XFAIL|XPASS|FAIL!|Totals'

@@ -9,12 +9,96 @@
 #include "tools.h"
 
 #include <QElapsedTimer>
+#include <QLabel>
 #include <QMainWindow>
 #include <QMenuBar>
+#include <QMutex>
+#include <QRandomGenerator>
+#include <QWaitCondition>
+#include <QSet>
+#include <QStatusBar>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+
+namespace {
+// Every decode, as ImageLoader reports it from its worker thread.
+struct Decode
+{
+    QString path;
+    QSize bound;
+    bool finished;
+};
+QMutex decodesMutex;
+QList<Decode> decodes;
+// The next decode of this file waits until released, so that a test can act while it runs.
+QString heldPath;
+bool holding = false;
+QWaitCondition released;
+
+void recordDecode(const QString &path, const QSize &bound, bool finished)
+{
+    QMutexLocker locker(&decodesMutex);
+    decodes.append({path, bound, finished});
+    if (!finished && path == heldPath) {
+        heldPath.clear();
+        holding = true;
+        while (holding)
+            released.wait(&decodesMutex);
+    }
+}
+
+void holdNextDecode(const QString &path)
+{
+    const QMutexLocker locker(&decodesMutex);
+    heldPath = path;
+}
+
+void release()
+{
+    const QMutexLocker locker(&decodesMutex);
+    heldPath.clear();
+    holding = false;
+    released.wakeAll();
+}
+
+// Releases a held decode before the window that waits for it is destroyed.
+struct ReleaseOnExit
+{
+    ~ReleaseOnExit() { release(); }
+};
+
+// How many decodes of `path` have started (or finished), optionally only full-size ones.
+int decodeCount(const QString &path, bool finished = false, bool fullSizeOnly = false)
+{
+    const QMutexLocker locker(&decodesMutex);
+    int count = 0;
+    for (const Decode &decode : std::as_const(decodes)) {
+        if (decode.path == path && decode.finished == finished
+            && (!fullSizeOnly || decode.bound.isEmpty()))
+            ++count;
+    }
+    return count;
+}
+
+// Decodes that have started of files in `folder` other than `except`.
+int decodeCountIn(const QString &folder, const QString &except)
+{
+    const QMutexLocker locker(&decodesMutex);
+    int count = 0;
+    for (const Decode &decode : std::as_const(decodes)) {
+        if (!decode.finished && decode.path.startsWith(folder) && decode.path != except)
+            ++count;
+    }
+    return count;
+}
+
+bool decodeRunning(const QString &path)
+{
+    return decodeCount(path) > decodeCount(path, true);
+}
+} // namespace
 
 // Timings of the things a user waits for. They print numbers and only fail when
 // something is far slower than it should be, so that a slow CI machine does not
@@ -25,6 +109,22 @@ class BenchTest : public QObject
 
     QTemporaryDir m_settings;
     QTemporaryDir m_dir;
+
+    // Smooth gradients with noise: decodes about as slowly as a photograph.
+    static QImage photoLike(int width, int height, quint32 seed)
+    {
+        QImage image(width, height, QImage::Format_RGB32);
+        QRandomGenerator random(seed);
+        for (int y = 0; y < height; ++y) {
+            auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+            for (int x = 0; x < width; ++x) {
+                const int noise = int(random.bounded(24)) - 12;
+                line[x] = qRgb(qBound(0, x * 255 / width + noise, 255), qBound(0, y * 255 / height + noise, 255),
+                               qBound(0, (x + y) * 255 / (width + height) + noise, 255));
+            }
+        }
+        return image;
+    }
 
     static QImage pattern(int width, int height, int seed)
     {
@@ -46,6 +146,7 @@ private slots:
         QCoreApplication::setOrganizationName(QStringLiteral("RevelioTests"));
         QCoreApplication::setApplicationName(QStringLiteral("RevelioTests"));
         initializeMetadata();
+        ImageLoader::setDecodeObserver(recordDecode);
         // 12 pictures of 12 megapixels would be slow to write; use 6 of 4000 x 3000.
         for (int i = 0; i < 6; ++i)
             QVERIFY(pattern(4000, 3000, i * 40).save(m_dir.filePath(QStringLiteral("p%1.jpg").arg(i)), "JPEG", 90));
@@ -105,27 +206,183 @@ private slots:
         QVERIFY(timer.elapsed() < 8000);
     }
 
+    // A folder holding copies of the large pictures only, so that their order is known.
+    QStringList pictureFolder(const QTemporaryDir &dir, int count) const
+    {
+        QStringList files;
+        for (int i = 0; i < count; ++i) {
+            files << dir.filePath(QStringLiteral("s%1.jpg").arg(i));
+            if (!QFile::exists(files.last()))
+                QFile::copy(m_dir.filePath(QStringLiteral("p%1.jpg").arg(i % 6)), files.last());
+        }
+        return files;
+    }
+
+    static QString status(MainWindow &window)
+    {
+        return window.statusBar()->findChild<QLabel *>("status")->text();
+    }
+
+    // Next, after giving the preload of the next picture time to finish.
     void navigation()
     {
+        QTemporaryDir dir;
+        const QStringList files = pictureFolder(dir, 6);
         MainWindow window;
         window.resize(1200, 800);
         window.show();
-        window.open({m_dir.filePath("p0.jpg")});
+        window.open({files.first()});
         auto *view = window.findChild<ImageView *>();
-        QTRY_VERIFY_WITH_TIMEOUT(view->hasImage(), 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.first(), 15000);
         auto *next = window.findChild<QAction *>("next");
         QList<qint64> times;
         QElapsedTimer timer;
-        for (int i = 0; i < 5; ++i) {
-            const QString before = window.windowTitle();
+        for (int i = 1; i < 6; ++i) {
+            QTRY_VERIFY_WITH_TIMEOUT(decodeCount(files.at(i), true) > 0, 15000);
+            QTest::qWait(20); // the finished decode reaches the cache
+            const int before = decodeCount(files.at(i));
             timer.start();
             next->trigger();
-            QTRY_VERIFY_WITH_TIMEOUT(window.windowTitle() != before && view->hasImage(), 15000);
+            QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(i), 15000);
             times << timer.elapsed();
+            QCOMPARE(decodeCount(files.at(i)), before); // shown from the cache
         }
         std::sort(times.begin(), times.end());
         qInfo("next image (12 MP, preloaded): median %lld ms, worst %lld ms", times.at(2), times.last());
         QVERIFY(times.last() < 10000);
+    }
+
+    // Next while the preload of that very picture is still decoding.
+    void nextDuringPreload()
+    {
+        QTemporaryDir dir;
+        const QStringList files = pictureFolder(dir, 3);
+        MainWindow window;
+        const ReleaseOnExit releaseFirst; // destroyed before the window
+        window.resize(1200, 800);
+        window.show();
+        holdNextDecode(files.at(1));
+        window.open({files.at(0)});
+        auto *view = window.findChild<ImageView *>();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(0), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(decodeRunning(files.at(1)), 15000); // the preload, held
+        QElapsedTimer timer;
+        timer.start();
+        window.findChild<QAction *>("next")->trigger();
+        QTest::qWait(50);
+        release();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(1), 15000);
+        qInfo("next image while its preload runs: %lld ms (50 ms of it held on purpose)", timer.elapsed());
+        QTest::qWait(200);
+        QEXPECT_FAIL("", "B3: the in-flight preload is not reused; the picture is decoded again", Continue);
+        QCOMPARE(decodeCount(files.at(1)), 1);
+    }
+
+    // A file opened in a folder whose scan ends after the picture is on screen.
+    void preloadAfterScan()
+    {
+        QTemporaryDir dir;
+        const QString opened = dir.filePath("a.png");
+        QVERIFY(pattern(64, 48, 1).save(opened));
+        // Sorting by dimensions reads every file, which keeps the scan busy for a while.
+        for (int i = 0; i < 1500; ++i)
+            QFile::copy(m_dir.filePath(QStringLiteral("small%1.png").arg(i % 300, 3, 10, QLatin1Char('0'))),
+                        dir.filePath(QStringLiteral("b%1.png").arg(i, 4, 10, QLatin1Char('0'))));
+        MainWindow window;
+        window.resize(1200, 800);
+        window.show();
+        window.setSort(SortKey::Dimensions, false);
+        auto *view = window.findChild<ImageView *>();
+        QString statusWhenShown;
+        connect(view, &ImageView::zoomChanged, &window, [&] {
+            if (statusWhenShown.isEmpty() && view->path() == opened)
+                statusWhenShown = status(window);
+        });
+        window.open({opened});
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), opened, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(status(window).contains("of 1501"), 30000);
+        if (!statusWhenShown.startsWith("1 of 1 "))
+            QSKIP("The folder scan ended before the picture was shown");
+        QEXPECT_FAIL("", "B2: the neighbors are not preloaded once the scan ends", Abort);
+        QTRY_VERIFY_WITH_TIMEOUT(decodeCountIn(dir.path(), opened) > 0, 1500);
+    }
+
+    // Making the window larger at fit zoom.
+    void resizeAtFit()
+    {
+        QTemporaryDir dir;
+        const QStringList files = pictureFolder(dir, 3);
+        MainWindow window;
+        window.resize(1200, 800);
+        window.show();
+        window.fitForThisRun();
+        window.open({files.at(0)});
+        auto *view = window.findChild<ImageView *>();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(0), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(decodeCount(files.at(1), true) > 0, 15000);
+        const int before = view->image().width();
+        window.resize(2400, 1600);
+        QTest::qWait(1500);
+        qInfo("buffer width at fit: %d before the resize, %d after (the file is 4000 wide)", before,
+              view->image().width());
+        QElapsedTimer timer;
+        timer.start();
+        window.findChild<QAction *>("next")->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(1), 15000);
+        qInfo("next image after the resize: %lld ms", timer.elapsed());
+        QEXPECT_FAIL("", "B1: a larger window at fit zoom decodes the picture at full size", Continue);
+        QCOMPARE(decodeCount(files.at(0), false, true), 0);
+    }
+
+    // Holding the arrow key: about 30 steps a second over nine photo-like pictures. The folder
+    // holds more, so that the last one is not the first one's neighbor (preloaded).
+    void keyRepeat()
+    {
+        QTemporaryDir dir;
+        QStringList files;
+        for (int i = 0; i < 16; ++i) {
+            files << dir.filePath(QStringLiteral("k%1.jpg").arg(i, 2, 10, QLatin1Char('0')));
+            if (i < 2)
+                QVERIFY(photoLike(4000, 3000, quint32(i + 1)).save(files.last(), "JPEG", 90));
+            else
+                QVERIFY(QFile::copy(files.at(i % 2), files.last()));
+        }
+        MainWindow window;
+        window.resize(1200, 800);
+        window.show();
+        window.open({files.first()});
+        auto *view = window.findChild<ImageView *>();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.first(), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(decodeCount(files.at(1), true) > 0, 15000);
+        auto *next = window.findChild<QAction *>("next");
+        constexpr int kSteps = 9;
+        const QString target = files.at(kSteps);
+        QSet<QString> shown;
+        qint64 lastPress = 0;
+        qint64 lastShown = -1;
+        QElapsedTimer timer;
+        timer.start();
+        const auto watch = [&] {
+            shown.insert(view->path());
+            if (lastShown < 0 && view->path() == target)
+                lastShown = timer.elapsed();
+            return lastShown >= 0;
+        };
+        for (int i = 1; i <= kSteps; ++i) {
+            lastPress = timer.elapsed();
+            next->trigger();
+            QElapsedTimer step;
+            step.start();
+            while (step.elapsed() < 33) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 2);
+                watch();
+            }
+        }
+        QVERIFY(QTest::qWaitFor(watch, 15000));
+        shown.remove(files.first());
+        shown.remove(target);
+        qInfo("key repeat over %d pictures: the last one shows %lld ms after its key; %lld of the %d "
+              "on the way were seen", kSteps, lastShown - lastPress, qint64(shown.size()), kSteps - 1);
     }
 
     void largeFolders()
@@ -143,6 +400,17 @@ private slots:
         const auto similar = Duplicates::similar(files.mid(6), 6);
         qInfo("compare 300 small images: %lld ms (%lld groups)", timer.elapsed(), qint64(similar.size()));
         QVERIFY(timer.elapsed() < 20000);
+    }
+
+    void cleanup()
+    {
+        release(); // a failed test must not leave a decode waiting
+    }
+
+    void cleanupTestCase()
+    {
+        QThreadPool::globalInstance()->waitForDone();
+        ImageLoader::setDecodeObserver(nullptr);
     }
 };
 

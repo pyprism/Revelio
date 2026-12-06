@@ -30,6 +30,12 @@ bool colorManaged()
 {
     return colorManagedFlag();
 }
+std::atomic<ImageLoader::DecodeObserver> decodeObserver{nullptr};
+}
+
+void ImageLoader::setDecodeObserver(DecodeObserver observer)
+{
+    decodeObserver = observer;
 }
 
 void ImageLoader::setColorManagement(bool enabled)
@@ -228,6 +234,20 @@ void ImageLoader::preload(const QStringList &paths, const QSize &bound)
 
 LoadResult ImageLoader::decode(const QString &path, const QSize &bound, int page, bool withMetadata)
 {
+    const DecodeObserver observer = decodeObserver.load(std::memory_order_relaxed);
+    if (observer)
+        observer(path, bound, false);
+    struct Finish
+    {
+        DecodeObserver observer;
+        const QString &path;
+        const QSize &bound;
+        ~Finish()
+        {
+            if (observer)
+                observer(path, bound, true);
+        }
+    } finish{observer, path, bound};
     LoadResult result;
     result.path = path;
 
