@@ -729,6 +729,48 @@ private slots:
 #endif
     }
 
+    // The system scales to a longest side; that side must come from the bound's shape.
+    void theSystemStaysWithinTheBound()
+    {
+#ifdef Q_OS_MACOS
+        QTemporaryDir dir;
+        const QString path = dir.filePath("wide.png");
+        QImage source(300, 200, QImage::Format_RGB32);
+        source.fill(Qt::darkCyan);
+        QVERIFY(source.save(path));
+        QSize full;
+        QString error;
+        const QImage image = ExtraFormats::readWithSystem(path, QSize(160, 80), &full, &error);
+        QVERIFY2(!image.isNull(), qPrintable(error));
+        QCOMPARE(full, QSize(300, 200));
+        QVERIFY2(image.width() <= 160 && image.height() <= 80,
+                 qPrintable(QStringLiteral("%1x%2").arg(image.width()).arg(image.height())));
+        QVERIFY(image.height() >= 79); // and no smaller than that
+#else
+        QSKIP("The system codec test runs on macOS");
+#endif
+    }
+
+    // An AVIF turned a quarter counter-clockwise (irot) and mirrored top to bottom (imir):
+    // the red left half of the sample ends up at the top.
+    void avifRotationAndMirrorAreApplied()
+    {
+        const QString file = QStringLiteral(TEST_DATA_DIR "/rotated.avif");
+        if (!ExtraFormats::systemSuffixes().contains("avif") && !ExtraFormats::librarySuffixes().contains("avif"))
+            QSKIP("No AVIF codec in this build");
+        QSize full;
+        QString error;
+        const QImage image = ExtraFormats::read(file, QSize(), &full, &error);
+        if (image.isNull() && error.contains(QLatin1String("no codec")))
+            QSKIP("The system has no AVIF codec installed");
+        QVERIFY2(!image.isNull(), qPrintable(error));
+        QCOMPARE(image.size(), QSize(24, 32));
+        QCOMPARE(full, QSize(24, 32));
+        const QColor top = image.pixelColor(12, 4), bottom = image.pixelColor(12, 28);
+        QVERIFY2(top.red() > 150 && top.blue() < 100, qPrintable("top " + top.name()));
+        QVERIFY2(bottom.blue() > 150 && bottom.red() < 100, qPrintable("bottom " + bottom.name()));
+    }
+
     // ------------------------------------------------------------ libraries
 
     // Small pictures of a red left half and a blue right half, in formats that need a codec

@@ -36,15 +36,13 @@ public:
 
 signals:
     void frame(const QImage &image, int index);
-    // Frame count and total length, once known (read in the background).
+    // Frame count and total length (0 until a pass has played), once known.
     void info(int frames, qint64 milliseconds);
     // Playback reached the end and stopped.
     void finished();
 
 private:
     QThread m_thread;
-    std::unique_ptr<QThread> m_counter;
-    std::atomic_bool m_stopCounting{false};
     QObject *m_worker;
     bool m_paused = false;
 };

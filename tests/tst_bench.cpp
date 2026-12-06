@@ -8,6 +8,7 @@
 #include "playlist.h"
 #include "tools.h"
 
+#include <QDockWidget>
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QMainWindow>
@@ -274,7 +275,6 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(1), 15000);
         qInfo("next image while its preload runs: %lld ms (50 ms of it held on purpose)", timer.elapsed());
         QTest::qWait(200);
-        QEXPECT_FAIL("", "B3: the in-flight preload is not reused; the picture is decoded again", Continue);
         QCOMPARE(decodeCount(files.at(1)), 1);
     }
 
@@ -303,7 +303,6 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(status(window).contains("of 1501"), 30000);
         if (!statusWhenShown.startsWith("1 of 1 "))
             QSKIP("The folder scan ended before the picture was shown");
-        QEXPECT_FAIL("", "B2: the neighbors are not preloaded once the scan ends", Abort);
         QTRY_VERIFY_WITH_TIMEOUT(decodeCountIn(dir.path(), opened) > 0, 1500);
     }
 
@@ -330,8 +329,78 @@ private slots:
         window.findChild<QAction *>("next")->trigger();
         QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(1), 15000);
         qInfo("next image after the resize: %lld ms", timer.elapsed());
-        QEXPECT_FAIL("", "B1: a larger window at fit zoom decodes the picture at full size", Continue);
         QCOMPARE(decodeCount(files.at(0), false, true), 0);
+    }
+
+    // A resize that is undone at once decodes nothing, and zooming in later still gets
+    // the full image.
+    void resizeUndoneThenZoomIn()
+    {
+        QTemporaryDir dir;
+        const QStringList files = pictureFolder(dir, 3);
+        MainWindow window;
+        window.resize(1200, 800);
+        window.show();
+        window.fitForThisRun();
+        window.open({files.at(0)});
+        auto *view = window.findChild<ImageView *>();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(0), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(decodeCount(files.at(2), true) > 0, 15000); // the preloads are done
+        const int before = decodeCount(files.at(0));
+        window.resize(2400, 1600);
+        QCoreApplication::processEvents();
+        window.resize(1200, 800);
+        QCoreApplication::processEvents();
+        QTest::qWait(300);
+        QCOMPARE(decodeCount(files.at(0)), before);
+        window.findChild<QAction *>("actualSize")->trigger();
+        QTRY_VERIFY_WITH_TIMEOUT(decodeCount(files.at(0), true, true) > 0, 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(view->image().width(), 4000, 15000);
+    }
+
+    // A resize in many steps decodes once, after the last step.
+    void resizeInStepsDecodesOnce()
+    {
+        QTemporaryDir dir;
+        const QStringList files = pictureFolder(dir, 3);
+        MainWindow window;
+        window.resize(1200, 800);
+        window.show();
+        window.fitForThisRun();
+        window.open({files.at(0)});
+        auto *view = window.findChild<ImageView *>();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(0), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(decodeCount(files.at(2), true) > 0, 15000);
+        const int before = decodeCount(files.at(0));
+        for (int step = 1; step <= 12; ++step) { // 600 ms of dragging, a step every 50 ms
+            window.resize(1200 + step * 100, 800 + step * 60);
+            QTest::qWait(50);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(decodeCount(files.at(0), true) > before, 15000);
+        QTest::qWait(400);
+        QCOMPARE(decodeCount(files.at(0)), before + 1);
+    }
+
+    // Zooming in decodes the full image; the neighbors queued for preloading are kept.
+    void zoomInKeepsPreloads()
+    {
+        QTemporaryDir dir;
+        const QStringList files = pictureFolder(dir, 3);
+        MainWindow window;
+        const ReleaseOnExit releaseFirst;
+        window.resize(1200, 800);
+        window.show();
+        holdNextDecode(files.at(1)); // so that the preload of files[2] is still queued
+        window.open({files.at(0)});
+        auto *view = window.findChild<ImageView *>();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(0), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(decodeRunning(files.at(1)), 15000);
+        window.findChild<QAction *>("actualSize")->trigger();
+        QTest::qWait(50);
+        release();
+        QTRY_VERIFY_WITH_TIMEOUT(decodeCount(files.at(0), true, true) > 0, 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(decodeCount(files.at(2), true) > 0, 3000);
+        QCOMPARE(view->image().width(), 4000);
     }
 
     // Holding the arrow key: about 30 steps a second over nine photo-like pictures. The folder
@@ -383,6 +452,39 @@ private slots:
         shown.remove(target);
         qInfo("key repeat over %d pictures: the last one shows %lld ms after its key; %lld of the %d "
               "on the way were seen", kSteps, lastShown - lastPress, qint64(shown.size()), kSteps - 1);
+    }
+
+    // What a pan step costs on the GUI thread before painting, with the File List open
+    // over a folder of 300 files, compared with a bare view.
+    void panCost()
+    {
+        MainWindow window;
+        window.resize(1200, 800);
+        window.show();
+        window.open({m_dir.filePath("small000.png")});
+        auto *view = window.findChild<ImageView *>();
+        QTRY_VERIFY_WITH_TIMEOUT(view->hasImage(), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(status(window).contains("of 306"), 15000);
+        window.findChild<QDockWidget *>("filelist")->show();
+        QTest::qWait(200);
+        view->setZoomPercent(4000);
+        const auto perStep = [](ImageView *target) {
+            QElapsedTimer timer;
+            timer.start();
+            for (int i = 0; i < 2000; ++i)
+                target->panBy(QPointF(i % 2 ? 3 : -3, 0));
+            return timer.nsecsElapsed() / 2000.0 / 1000.0;
+        };
+        const double inWindow = perStep(view);
+        ImageView bare;
+        bare.resize(1200, 800);
+        LoadResult result;
+        result.path = "bare";
+        result.image = pattern(16, 16, 0);
+        bare.setImage(result);
+        bare.setZoomPercent(4000);
+        qInfo("pan step: %.1f µs in the window with the File List open, %.1f µs on a bare view",
+              inWindow, perStep(&bare));
     }
 
     void largeFolders()

@@ -95,6 +95,8 @@ public:
     // When set, trackpad scrolling moves the image instead of zooming.
     void setScrollPans(bool pans) { m_scrollPans = pans; }
     void panBy(const QPointF &delta) { pan(delta); }
+    // The sharper decode asked for was not made: ask again when the view next changes.
+    void rearmFullResolution() { m_requestedFull = false; }
     void setBackground(Background background, const QColor &custom = QColor());
     void setOverlay(const QString &text);
     // Copies zoom and position, for side-by-side comparison. Emits nothing.

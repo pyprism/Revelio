@@ -119,11 +119,14 @@ QImage ExtraFormats::readWithSystem(const QString &path, const QSize &bound, QSi
     if (fullSize)
         *fullSize = turned ? QSize(height, width) : QSize(width, height);
 
-    // Decode at most the size asked for, upright. The system scales while decoding.
-    int longest = qMax(width, height);
-    if (bound.isValid() && !bound.isEmpty())
-        longest = qMin(longest, qMax(bound.width(), bound.height()));
-    longest = qMin(longest, 32768);
+    // Decode at most the size asked for, upright. The system scales while decoding, to a
+    // longest side, so find the longest side of the upright picture fitted in the bound.
+    const QSize upright = turned ? QSize(height, width) : QSize(width, height);
+    QSize target = upright;
+    if (bound.isValid() && !bound.isEmpty()
+        && (upright.width() > bound.width() || upright.height() > bound.height()))
+        target = upright.scaled(bound, Qt::KeepAspectRatio).expandedTo({1, 1});
+    const int longest = qMin(qMax(target.width(), target.height()), 32768);
     const int sideValue = longest;
     CFNumberRef side = CFNumberCreate(nullptr, kCFNumberIntType, &sideValue);
     const void *keys[] = {kCGImageSourceCreateThumbnailFromImageAlways, kCGImageSourceCreateThumbnailWithTransform,

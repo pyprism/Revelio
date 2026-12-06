@@ -46,6 +46,22 @@ class QMenu;
 class QTreeWidget;
 class QTreeWidgetItem;
 
+// The color under the cursor, as a small rounded square in the info line.
+class Swatch : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit Swatch(QWidget *parent = nullptr);
+    void setColor(const QColor &color);
+    QColor color() const { return m_color; }
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    QColor m_color;
+};
+
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -77,7 +93,8 @@ public:
     void setPreload(bool preload) { m_preload = preload; }
     void enterFullScreen();
     // A set of images that is not a folder, for example favorites.
-    void openCollection(const QStringList &files, const QString &title);
+    // `current`: the file to show first, if it is among them.
+    void openCollection(const QStringList &files, const QString &title, const QString &current = {});
     // Tabs: each one is a saved view (folder or file list, filter, current image) of
     // this window. Only the current tab has an image in memory.
     void newTab(const QStringList &paths = {});
@@ -154,6 +171,7 @@ private:
     // The pixel under the pointer: shown in the info line, copied in the format asked
     // (-1: C, the next format when pressed again soon at the same pixel).
     void showPixel(const QPoint &at, const QColor &color, const QString &name);
+    void showPixel(const QPoint &at, const QColor &color); // named here
     void copyPixel(int format);
     void installCommandLineTool();
     void createViewExtras(QMenu *view, QMenu *animation);
@@ -197,7 +215,15 @@ private:
     void showEmpty(const QString &message = QString());
     void imageLoaded(const LoadResult &result);
     void preloadNeighbors();
+    // Next, Previous, First, Last or Random, skipping unreadable files on the way.
+    void step(void (Playlist::*move)());
     QSize decodeBound() const;
+    QString statusText() const;
+    // Zoom, frame or selection changed: only the words that describe them. Everything
+    // else follows a change of image (updateStatus).
+    void updateViewStatus();
+    QSize sharperBound() const;
+    void loadSharper();
     void updateStatus();
     void updateHistogram();
     void releaseMemory();
@@ -255,7 +281,8 @@ private:
     ScanOptions m_options;
     QString m_directory; // folder being browsed; empty for an explicit file list
     QString m_shownPath;
-    bool m_loadingFull = false;
+    bool m_loadingFull = false; // a sharper decode of the shown image, at a larger bound or full size
+    QTimer m_sharpenTimer;      // a resize comes in many steps: decode once it settles
     bool m_preload = true;
     bool m_fitForThisRun = false; // until a fit mode is chosen by hand
     // A slideshow asked for before the images are known; it starts once they are.
@@ -307,15 +334,16 @@ private:
     BusyLine *m_busy = nullptr;
     DropZone *m_dropZone = nullptr;
     QWidget *m_pixelReadout = nullptr; // swatch and m_pixel
-    QLabel *m_swatch = nullptr;
+    Swatch *m_swatch = nullptr;
     QPoint m_pixelAt;
     QColor m_pixelColor;
     QString m_pixelPath;
     int m_pixelFormat = 0;
     qint64 m_pixelCopiedAt = 0;
-    // File List thumbnails: made on a thread of their own, kept for the session.
+    // File List thumbnails: made on a thread of their own, the recent ones kept.
     QThreadPool m_thumbPool;
-    QCache<QString, QPixmap> m_thumbs{4000};
+    // Cost in KiB: 64 MiB holds about 450 thumbnails of 192 x 192.
+    QCache<QString, QPixmap> m_thumbs{64 * 1024};
     QSet<QString> m_thumbsPending;
     QTimer m_thumbTimer;
     void setFileListGrid(bool grid);

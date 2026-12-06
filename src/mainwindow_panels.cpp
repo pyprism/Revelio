@@ -124,21 +124,24 @@ void MainWindow::requestThumbnails()
         if (m_thumbsPending.contains(path))
             continue;
         m_thumbsPending.insert(path);
-        m_thumbPool.start([this, path] {
+        m_thumbPool.start([this, path, row] {
             const QImage image = m_cancelTools ? QImage() : squareThumbnail(path);
-            QMetaObject::invokeMethod(this, [this, path, image] {
+            QMetaObject::invokeMethod(this, [this, path, row, image] {
                 m_thumbsPending.remove(path);
                 if (image.isNull())
                     return;
                 auto *pixmap = new QPixmap(QPixmap::fromImage(image));
                 m_thumbs.insert(path, pixmap, int(image.sizeInBytes() / 1024));
-                for (int i = 0; i < m_fileList->count(); ++i) {
-                    QListWidgetItem *item = m_fileList->item(i);
-                    if (item->data(Qt::UserRole).toString() == path) {
-                        item->setIcon(QIcon(*pixmap));
-                        item->setData(Qt::UserRole + 1, true);
-                        break;
-                    }
+                // Usually still in the row it was asked for; the list may have changed since.
+                const auto holds = [&](QListWidgetItem *item) {
+                    return item && item->data(Qt::UserRole).toString() == path;
+                };
+                QListWidgetItem *item = m_fileList->item(row);
+                for (int i = 0; !holds(item) && i < m_fileList->count(); ++i)
+                    item = m_fileList->item(i);
+                if (holds(item)) {
+                    item->setIcon(QIcon(*pixmap));
+                    item->setData(Qt::UserRole + 1, true);
                 }
             }, Qt::QueuedConnection);
         });

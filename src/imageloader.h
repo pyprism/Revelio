@@ -4,8 +4,10 @@
 #pragma once
 
 #include <QCache>
+#include <QHash>
 #include <QImage>
 #include <QList>
+#include <QMutex>
 #include <QObject>
 #include <QPair>
 #include <QSize>
@@ -40,7 +42,9 @@ struct LoadResult
 Q_DECLARE_METATYPE(LoadResult)
 
 // Decodes images on a single worker thread and keeps recent ones in a
-// byte-limited cache. Only the newest load() request is delivered.
+// byte-limited cache. Only the newest load() request is delivered. A decode at a
+// larger bound stands in for a smaller one, and a request for a picture that is
+// being decoded waits for that decode instead of starting another.
 class ImageLoader : public QObject
 {
     Q_OBJECT
@@ -75,11 +79,33 @@ signals:
     void loaded(const LoadResult &result);
 
 private:
-    static QString cacheKey(const QString &path, const QSize &bound, int page);
-    void store(const QString &key, const LoadResult &result);
+    // Identifies the file as it is now and the page; the bound is kept apart.
+    static QString fileKey(const QString &path, int page);
+    static QString cacheKey(const QString &file, const QSize &bound);
+    const LoadResult *cached(const QString &file, const QSize &bound) const;
+    void store(const QString &file, const QSize &bound, const LoadResult &result);
+    // Records a decode as running on the worker, until its result reaches this thread.
+    struct Running
+    {
+        QSize bound;
+        bool withMetadata = false;
+        quint64 epoch = 0;
+    };
+    void started(const QString &file, const Running &running);
+    bool finished(const QString &file, const QSize &bound);
+    // Running, or queued as a preload.
+    bool isPending(const QString &file, const QSize &bound, bool withMetadata) const;
+    void deliver(const LoadResult &result, const QString &file, const QSize &bound, quint64 generation);
 
     QThreadPool m_pool;
     QCache<QString, LoadResult> m_cache; // cost in KiB; GUI thread only
+    QHash<QString, QList<QSize>> m_bounds; // file key -> bounds that may be in m_cache
+    mutable QMutex m_runningMutex;
+    QMultiHash<QString, Running> m_running; // file key -> decodes started and not delivered
+    QHash<QString, QSize> m_queued; // file key -> bound of a preload not started yet
+    // A load() that waits for a decode already running.
+    QString m_awaitFile;
+    QSize m_awaitBound;
     quint64 m_generation = 0;
     quint64 m_epoch = 0; // bumped when the cache is cleared
 };

@@ -6,6 +6,8 @@
 
 #include "mainwindow.h"
 
+#include <QPainter>
+
 #include "ui/canvasmarks.h"
 #include "ui/commandpalette.h"
 #include "ui/controlbar.h"
@@ -138,7 +140,7 @@ void MainWindow::createChrome()
     auto *readout = new QHBoxLayout(m_pixelReadout);
     readout->setContentsMargins(14, 0, 0, 0);
     readout->setSpacing(6);
-    m_swatch = new QLabel;
+    m_swatch = new Swatch;
     m_swatch->setObjectName(QStringLiteral("swatch"));
     m_swatch->setFixedSize(12, 12);
     readout->addWidget(m_swatch);
@@ -386,6 +388,28 @@ void MainWindow::clearNotice()
         m_toast->conceal();
 }
 
+Swatch::Swatch(QWidget *parent)
+    : QWidget(parent)
+{
+}
+
+void Swatch::setColor(const QColor &color)
+{
+    if (color == m_color)
+        return;
+    m_color = color;
+    update();
+}
+
+void Swatch::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(QColor(128, 128, 128, 150), 1));
+    painter.setBrush(m_color);
+    painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
+}
+
 void MainWindow::updateChrome()
 {
     if (!m_controls)
@@ -458,8 +482,7 @@ void MainWindow::showPixel(const QPoint &at, const QColor &color, const QString 
     m_pixel->setText(QStringLiteral("x %1, y %2   %3   %4   %5   ≈ %6")
                          .arg(at.x()).arg(at.y())
                          .arg(colorText(color, 0), colorText(color, 1), colorText(color, 2), name));
-    m_swatch->setStyleSheet(QStringLiteral("background: %1; border: 1px solid rgba(128,128,128,150); border-radius: 3px;")
-                                .arg(colorText(color, 1)));
+    m_swatch->setColor(color); // painted, not styled: this runs on every mouse move
     m_pixelReadout->setVisible(m_view->hasImage());
 }
 
@@ -467,6 +490,20 @@ void MainWindow::copyPixel(int format)
 {
     if (!m_pixelColor.isValid()) {
         notify(tr("Point at the image to pick a color"));
+        return;
+    }
+    // A reduced image blends neighboring pixels: read the file's own pixel first.
+    if (m_view->path() == m_pixelPath && m_view->image().size() != m_view->imageSize()
+        && !m_view->image().isNull()) {
+        const QPoint at = m_pixelAt;
+        const QString path = m_pixelPath;
+        withFullImage([this, format, at, path](const QImage &) {
+            const QImage &image = m_view->image();
+            if (m_view->path() != path || image.size() != m_view->imageSize() || !image.rect().contains(at))
+                return;
+            showPixel(at, image.pixelColor(at));
+            copyPixel(format);
+        });
         return;
     }
     const qint64 now = QDateTime::currentMSecsSinceEpoch();

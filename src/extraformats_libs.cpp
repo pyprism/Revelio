@@ -8,6 +8,7 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QTransform>
 
 #include <cmath>
 
@@ -64,6 +65,29 @@ QStringList ExtraFormats::librarySuffixes()
     return list;
 }
 
+#ifdef REVELIO_HAVE_AVIF
+namespace {
+// libavif leaves the file's rotation (irot) and mirroring (imir) to the caller. HEIF
+// applies them in that order: a turn counter-clockwise, then the mirror.
+QImage upright(const QImage &image, const avifImage *avif)
+{
+    QTransform transform;
+    if (avif->transformFlags & AVIF_TRANSFORM_IROT)
+        transform.rotate(-90.0 * (avif->irot.angle & 3));
+    if (avif->transformFlags & AVIF_TRANSFORM_IMIR) {
+#if AVIF_VERSION_MAJOR >= 1
+        const int axis = avif->imir.axis;
+#else
+        const int axis = avif->imir.mode;
+#endif
+        // Axis 0 swaps top and bottom, axis 1 left and right (as libavif and macOS read it).
+        transform = transform * QTransform::fromScale(axis == 1 ? -1 : 1, axis == 0 ? -1 : 1);
+    }
+    return transform.isIdentity() ? image : image.transformed(transform);
+}
+} // namespace
+#endif
+
 QImage ExtraFormats::readWithLibraries(const QString &path, QString *error)
 {
     const QString suffix = path.section(QLatin1Char('.'), -1).toLower();
@@ -93,6 +117,7 @@ QImage ExtraFormats::readWithLibraries(const QString &path, QString *error)
                 if (avifImageYUVToRGB(decoder->image, &rgb) == AVIF_RESULT_OK) {
                     result = QImage(rgb.pixels, int(rgb.width), int(rgb.height), int(rgb.rowBytes),
                                     QImage::Format_RGBA8888).copy();
+                    result = upright(result, decoder->image);
                 } else {
                     *error = tr("The AVIF picture could not be converted.");
                 }

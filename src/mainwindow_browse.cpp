@@ -204,7 +204,7 @@ QStringList MainWindow::selectedPaths() const
     return paths;
 }
 
-void MainWindow::openCollection(const QStringList &files, const QString &title)
+void MainWindow::openCollection(const QStringList &files, const QString &title, const QString &current)
 {
     QStringList present;
     for (const QString &path : files) {
@@ -218,7 +218,7 @@ void MainWindow::openCollection(const QStringList &files, const QString &title)
     cancelPendingWork();
     m_directory.clear();
     m_playlist.clear();
-    m_playlist.set(present, present.first());
+    m_playlist.set(present, present.contains(current) ? current : present.first());
     watch(QString());
     m_stepDirection = 0;
     showCurrent();

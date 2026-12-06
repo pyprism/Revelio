@@ -48,6 +48,7 @@ public:
         m_timer.stop();
         m_paused = true;
         m_inFlight = false;
+        m_tallying = false; // the delays are added up again on the next pass from the start
         if (!m_reader)
             rewind();
         const int count = m_reader->imageCount();
@@ -87,10 +88,14 @@ public:
         if (m_inFlight)
             return;
         QImage image;
-        if (!m_reader)
+        bool fromStart = false; // this frame begins a pass through the whole animation
+        if (!m_reader) {
             rewind();
+            fromStart = true;
+        }
         if (!m_reader->canRead() || !m_reader->read(&image)) {
             // The animation has ended.
+            reportTally();
             if (m_loop != Animator::Loop::Forever) {
                 const bool toFirst = m_loop == Animator::Loop::Once;
                 Animator *owner = m_owner;
@@ -103,12 +108,22 @@ public:
                 return;
             }
             rewind();
+            fromStart = true;
             if (!m_reader->read(&image))
                 return; // damaged file: keep the last good frame
         }
         const int stored = m_reader->nextImageDelay();
         const int delay = int((stored > 10 ? stored : 100) / m_speed);
         const int index = qMax(0, m_reader->currentImageNumber());
+        if (fromStart && !m_reported) { // a pass from the start: add up its delays
+            m_tallying = true;
+            m_frames = 0;
+            m_total = 0;
+        }
+        if (m_tallying) {
+            ++m_frames;
+            m_total += stored > 10 ? stored : 100;
+        }
         m_index = index + 1;
         m_inFlight = true;
         Animator *owner = m_owner;
@@ -124,6 +139,30 @@ private:
     {
         m_reader = std::make_unique<QImageReader>(m_path, m_format);
         m_index = 0;
+        // The count comes from the file's structure, without decoding; the length
+        // once a pass has played.
+        if (!m_counted) {
+            m_counted = true;
+            m_count = m_reader->imageCount();
+            if (m_count > 0)
+                emitInfo(m_count, 0);
+        }
+    }
+
+    void reportTally()
+    {
+        if (!m_tallying || m_reported || m_frames == 0)
+            return;
+        m_tallying = false;
+        m_reported = true;
+        emitInfo(m_count > 0 ? m_count : m_frames, m_total);
+    }
+
+    void emitInfo(int frames, qint64 milliseconds)
+    {
+        Animator *owner = m_owner;
+        QMetaObject::invokeMethod(owner, [owner, frames, milliseconds] { emit owner->info(frames, milliseconds); },
+                                  Qt::QueuedConnection);
     }
 
     Animator *m_owner;
@@ -136,6 +175,12 @@ private:
     Animator::Loop m_loop = Animator::Loop::Forever;
     bool m_paused = false;
     bool m_inFlight = false;
+    bool m_counted = false;  // the frame count was looked up
+    bool m_tallying = false; // adding up the delays of a pass from the first frame
+    bool m_reported = false; // the length is known
+    int m_count = 0;  // from the file's structure; 0 if unknown
+    int m_frames = 0; // played in the pass being added up
+    qint64 m_total = 0;
 };
 
 FrameWorker *frameWorker(QObject *object)
@@ -156,31 +201,12 @@ Animator::Animator(const QString &path, const QByteArray &format, QObject *paren
     m_thread.start();
     QMetaObject::invokeMethod(m_worker, [w = m_worker] { frameWorker(w)->advance(); });
 
-    // Count the frames and add up their delays on a thread of their own, so that
-    // playback is not held up. Only one frame is in memory at a time.
-    m_counter.reset(QThread::create([this, path, format] {
-        QImageReader reader(path, format);
-        int frames = 0;
-        qint64 total = 0;
-        QImage image;
-        while (!m_stopCounting && reader.read(&image)) {
-            ++frames;
-            const int delay = reader.nextImageDelay();
-            total += delay > 10 ? delay : 100;
-        }
-        if (!m_stopCounting)
-            QMetaObject::invokeMethod(this, [this, frames, total] { emit info(frames, total); },
-                                      Qt::QueuedConnection);
-    }));
-    m_counter->start();
 }
 
 Animator::~Animator()
 {
-    m_stopCounting = true;
-    m_counter->wait(); // it uses this object until it ends
     m_thread.quit();
-    m_thread.wait();
+    m_thread.wait(); // at most the frame being decoded
 }
 
 void Animator::setPaused(bool paused)

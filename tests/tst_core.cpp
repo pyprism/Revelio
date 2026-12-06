@@ -68,6 +68,12 @@ private slots:
         list.removeCurrent();
         QVERIFY(list.isEmpty());
         QCOMPARE(list.index(), -1);
+
+        // Without wrapping, removing the last file stays at the end.
+        list.setWraps(false);
+        list.set({"a", "b", "c"}, "c");
+        list.removeCurrent();
+        QCOMPARE(list.current(), QStringLiteral("b"));
     }
 
     void appliesExifOrientation()

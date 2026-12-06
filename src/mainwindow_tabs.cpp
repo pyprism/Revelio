@@ -264,31 +264,58 @@ void MainWindow::saveSessionNow()
 void MainWindow::restoreTabs(const QJsonObject &window)
 {
     const QJsonArray tabs = window["tabs"].toArray();
-    for (int i = 0; i < tabs.size(); ++i) {
-        const QJsonObject tab = tabs.at(i).toObject();
-        if (i > 0)
-            newTab();
-        m_imageFilter = ImageFilter::fromText(tab["filter"].toString());
-        m_playlist.setFilter(tab["nameFilter"].toString());
+    if (tabs.isEmpty())
+        return;
+    const int active = qBound(0, window["active"].toInt(), int(tabs.size()) - 1);
+    // Only the active tab is opened now; the others wait, as tabs do, until they are chosen.
+    QList<TabState> states;
+    for (const QJsonValue &value : tabs) {
+        const QJsonObject tab = value.toObject();
+        TabState state;
+        state.imageFilter = ImageFilter::fromText(tab["filter"].toString());
+        state.nameFilter = tab["nameFilter"].toString();
+        state.current = tab["current"].toString();
         const QString directory = tab["directory"].toString();
-        const QString current = tab["current"].toString();
         if (!directory.isEmpty() && QFileInfo(directory).isDir()) {
-            m_selectAfterScan = current;
-            open({directory});
+            state.directory = directory;
+            if (QFileInfo::exists(state.current))
+                state.files = {state.current}; // shown while the folder is read
         } else {
-            QStringList files;
             const QJsonArray listed = tab["files"].toArray();
-            for (const QJsonValue &value : listed)
-                files << value.toString();
-            if (!files.isEmpty()) {
-                openCollection(files, tr("Restored"));
-                m_playlist.select(current);
-                showCurrent();
-            }
+            for (const QJsonValue &file : listed)
+                state.files << file.toString();
         }
+        states << state;
     }
-    const int active = qBound(0, window["active"].toInt(), qMax(0, tabCount() - 1));
-    switchToTab(active);
+
+    m_switchingTabs = true;
+    for (int i = 0; i < states.size(); ++i) {
+        if (i > 0) {
+            m_tabStates.append(states.at(i));
+            m_tabBar->addTab(QString());
+        } else {
+            m_tabStates[0] = states.at(0);
+        }
+        const TabState &state = states.at(i);
+        const QString shown = !state.current.isEmpty() ? state.current : state.directory;
+        m_tabBar->setTabText(i, shown.isEmpty() ? tr("New Tab")
+                                 : state.current.isEmpty() ? QDir(shown).dirName() : QFileInfo(shown).fileName());
+        m_tabBar->setTabToolTip(i, QDir::toNativeSeparators(shown));
+    }
+    m_currentTab = active;
+    m_tabBar->setCurrentIndex(active);
+    m_switchingTabs = false;
+
+    const TabState &state = states.at(active);
+    m_imageFilter = state.imageFilter;
+    m_playlist.setFilter(state.nameFilter);
+    if (!state.directory.isEmpty()) {
+        m_selectAfterScan = state.current;
+        open({state.directory});
+    } else if (!state.files.isEmpty()) {
+        openCollection(state.files, tr("Restored"), state.current);
+    }
+    updateTabBar();
 }
 
 bool MainWindow::restoreSession()

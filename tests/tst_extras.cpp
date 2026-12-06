@@ -16,6 +16,8 @@
 #include "tools.h"
 
 #include <QAction>
+#include <QApplication>
+#include <QClipboard>
 #include <QCheckBox>
 #include <QColorSpace>
 #include <QComboBox>
@@ -42,6 +44,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QThreadPool>
+#include <QMouseEvent>
 #include <QTest>
 #include <QTimer>
 
@@ -164,6 +167,86 @@ private slots:
         view.resetTransform();
         QCOMPARE(view.tilt(), 0.0);
         QVERIFY(!view.isTransformed());
+    }
+
+    // A tilted picture with transparency: the checkerboard stays inside the picture.
+    void checkerboardFollowsATiltedPicture()
+    {
+        ImageView view;
+        view.resize(400, 300);
+        view.setBackground(ImageView::Background::Checkerboard);
+        view.show();
+        LoadResult result;
+        result.image = QImage(200, 100, QImage::Format_ARGB32_Premultiplied);
+        result.image.fill(Qt::transparent);
+        result.fullSize = result.image.size();
+        view.setImage(result);
+        view.setTilt(30);
+        const QImage shown = view.grab().toImage();
+        // A corner of the box around the turned picture, and a point far outside the box.
+        const QRectF box = view.imageTransform().mapRect(QRectF(0, 0, 200, 100));
+        const QPoint corner = box.topLeft().toPoint() + QPoint(3, 3);
+        QVERIFY(QRect(QPoint(), shown.size() / view.devicePixelRatioF()).contains(corner));
+        const qreal dpr = view.devicePixelRatioF();
+        QCOMPARE(shown.pixelColor((QPointF(corner) * dpr).toPoint()), shown.pixelColor(1, 1));
+    }
+
+    // The browsing fade starts from the old picture alone, not the messages drawn over it.
+    void fadeLeavesTheOverlaysOut()
+    {
+        ImageView view;
+        view.resize(300, 200);
+        view.setTransitions(true, 5000);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        LoadResult red;
+        red.path = "red";
+        red.image = solid(300, 200, Qt::red);
+        red.fullSize = red.image.size();
+        view.setImage(red);
+        auto *overlay = new QWidget(&view);
+        overlay->setGeometry(0, 0, 60, 60);
+        overlay->setAutoFillBackground(true);
+        QPalette palette = overlay->palette();
+        palette.setColor(QPalette::Window, Qt::blue);
+        overlay->setPalette(palette);
+        overlay->show();
+        LoadResult green = red;
+        green.path = "green";
+        green.image = solid(300, 200, Qt::green);
+        view.setImage(green);
+        // The view without its children, at the start of the fade: the old picture shows.
+        QImage frame(view.size(), QImage::Format_ARGB32_Premultiplied);
+        frame.fill(Qt::black);
+        view.render(&frame, QPoint(), QRegion(), QWidget::DrawWindowBackground);
+        const QColor under = frame.pixelColor(20, 20);
+        QVERIFY2(under.blue() < 100, qPrintable(under.name()));
+    }
+
+    // At fit zoom the picture is reduced; Copy Color copies the file's pixel, not a blend.
+    void copiedColorComesFromTheFile()
+    {
+        QTemporaryDir dir;
+        QImage stripes(2400, 1600, QImage::Format_RGB32);
+        for (int y = 0; y < stripes.height(); ++y) {
+            auto *line = reinterpret_cast<QRgb *>(stripes.scanLine(y));
+            for (int x = 0; x < stripes.width(); ++x)
+                line[x] = x % 2 ? qRgb(255, 255, 255) : qRgb(0, 0, 0);
+        }
+        QVERIFY(stripes.save(dir.filePath("stripes.png")));
+        MainWindow window;
+        window.resize(700, 500);
+        window.show();
+        window.open({dir.filePath("stripes.png")});
+        auto *shown = window.findChild<ImageView *>();
+        QTRY_VERIFY(shown->hasImage());
+        QVERIFY(shown->image().width() < 2400);
+        const QPointF at = shown->imageTransform().map(QPointF(10.5, 20.5));
+        QMouseEvent move(QEvent::MouseMove, at, shown->mapToGlobal(at), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(shown, &move);
+        QApplication::clipboard()->clear();
+        window.findChild<QAction *>("copyColor")->trigger();
+        QTRY_COMPARE(QApplication::clipboard()->text(), QStringLiteral("#000000"));
     }
 
     void showOriginalIgnoresRotationUntilSwitchedBack()
@@ -353,7 +436,7 @@ private slots:
         show(view, QStringLiteral(TEST_DATA_DIR "/anim.gif"));
         QVERIFY(view.isAnimated());
         QTRY_VERIFY(view.frameCount() > 1);
-        QVERIFY(view.animationDuration() > 0);
+        QTRY_VERIFY(view.animationDuration() > 0); // once a pass has played
         const int frames = view.frameCount();
         view.lastFrame();
         QTRY_COMPARE(view.frameIndex(), frames - 1);
@@ -418,6 +501,17 @@ private slots:
         QTRY_COMPARE(title(window), QStringLiteral("c.png"));
         QTRY_VERIFY(view(window)->hasImage());
         trigger(window, "previous");
+        QTRY_COMPARE(title(window), QStringLiteral("a.png"));
+        // The mouse's Forward and Back buttons skip it too.
+        const auto press = [&](Qt::MouseButton button) {
+            QMouseEvent event(QEvent::MouseButtonPress, QPointF(5, 5), window.mapToGlobal(QPointF(5, 5)),
+                              button, button, Qt::NoModifier);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+        press(Qt::ForwardButton);
+        QTRY_COMPARE(title(window), QStringLiteral("c.png"));
+        QTRY_VERIFY(view(window)->hasImage());
+        press(Qt::BackButton);
         QTRY_COMPARE(title(window), QStringLiteral("a.png"));
         // Opening the broken file itself shows its error.
         window.open({dir.filePath("b.png")});

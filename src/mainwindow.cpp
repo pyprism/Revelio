@@ -160,23 +160,30 @@ MainWindow::MainWindow(QWidget *parent)
     restoreState(settings.value("window/state").toByteArray());
 
     connect(&m_loader, &ImageLoader::loaded, this, &MainWindow::imageLoaded);
-    connect(m_view, &ImageView::zoomChanged, this, &MainWindow::updateStatus);
-    connect(m_view, &ImageView::frameChanged, this, &MainWindow::updateStatus);
+    connect(m_view, &ImageView::zoomChanged, this, &MainWindow::updateViewStatus);
+    connect(m_view, &ImageView::frameChanged, this, &MainWindow::updateViewStatus);
     connect(m_view, &ImageView::selectionChanged, this, [this] {
-        updateStatus();
+        updateViewStatus();
         updateHistogram();
     });
     connect(m_view, &ImageView::doubleClicked, this, &MainWindow::toggleFullScreen);
+    m_sharpenTimer.setSingleShot(true);
+    m_sharpenTimer.setInterval(150);
+    connect(&m_sharpenTimer, &QTimer::timeout, this, &MainWindow::loadSharper);
     connect(m_view, &ImageView::fullResolutionNeeded, this, [this] {
-        if (m_shownPath.isEmpty() || m_view->path() != m_shownPath)
-            return;
-        m_loadingFull = true;
-        m_loader.load(m_shownPath, QSize(), m_view->page(), false);
+        if (sharperBound().isEmpty())
+            loadSharper(); // zooming in: the full image, at once
+        else
+            m_sharpenTimer.start();
+    });
+    connect(m_view, &ImageView::zoomChanged, this, [this] {
+        if (m_sharpenTimer.isActive())
+            m_sharpenTimer.start(); // still resizing: wait until it stops
     });
     connect(m_view, &ImageView::pixelHovered, this, [this](const QPoint &at, const QColor &color) {
         // Off the image the last pixel stays, so it can still be read and copied.
         if (color.isValid())
-            showPixel(at, color, color.alpha() == 0 ? QStringLiteral("transparent") : colorName(color));
+            showPixel(at, color);
     });
 
     m_rescanTimer.setSingleShot(true);
@@ -593,13 +600,7 @@ void MainWindow::createActions()
 
     // Go
     auto navigate = [this](void (Playlist::*move)()) {
-        return [this, move] {
-            // Unreadable files are skipped in the direction of travel.
-            m_stepDirection = move == &Playlist::next ? 1 : move == &Playlist::previous ? -1 : 0;
-            m_skipped = 0;
-            (m_playlist.*move)();
-            showCurrent();
-        };
+        return [this, move] { step(move); };
     };
     auto *previous = command(go, "previous", tr("&Previous"),
                              {K(Qt::Key_Left), K(Qt::Key_PageUp)}, navigate(&Playlist::previous));
@@ -824,8 +825,10 @@ void MainWindow::scan(const QString &directory, const QString &current)
                               : tr("No file matches the filter."));
             else if (m_playlist.current() != m_shownPath)
                 showCurrent();
-            else
+            else {
                 updateStatus();
+                preloadNeighbors(); // the image came first, before its neighbors were known
+            }
             startSlideshowWhenReady();
         }, Qt::QueuedConnection);
     });
@@ -871,6 +874,7 @@ void MainWindow::resort(bool remember)
             if (kept.size() == present.size()) {
                 m_playlist.set(kept, m_playlist.current());
                 updateStatus();
+                preloadNeighbors(); // new order, new neighbors
             } else {
                 resort(false);
             }
@@ -952,9 +956,47 @@ void MainWindow::cancelPendingWork()
 
 QSize MainWindow::decodeBound() const
 {
-    // The screen, not the window, so that resizing rarely needs a new decode.
-    const QSizeF size = QSizeF(m_view->size()) * m_view->devicePixelRatioF();
-    return size.toSize().expandedTo(QSize(1280, 800));
+    // The view in device pixels, rounded up so that a small resize keeps the same bound.
+    // A larger window decodes the shown image again (loadSharper); a smaller one is
+    // served by the decodes made for the larger one.
+    constexpr int kStep = 128;
+    const QSize floor(1280, 800); // small windows share one bound
+    const QSize size = (QSizeF(m_view->size()) * m_view->devicePixelRatioF()).toSize();
+    const auto side = [](int value, int least) {
+        return value <= least ? least : (value + kStep - 1) / kStep * kStep;
+    };
+    return QSize(side(size.width(), floor.width()), side(size.height(), floor.height()));
+}
+
+// The bound that would show the image sharply as it is zoomed now, or an empty size if
+// only the full image will do.
+QSize MainWindow::sharperBound() const
+{
+    const QSize bound = decodeBound();
+    const QSize full = m_view->imageSize();
+    if (full.isEmpty())
+        return {};
+    const double scale = qMin(1.0, qMin(double(bound.width()) / full.width(),
+                                        double(bound.height()) / full.height()));
+    const bool enough = m_view->zoom() <= scale * 1.001;
+    const bool sharper = scale * full.width() > m_view->image().width() * 1.05;
+    return enough && sharper ? bound : QSize();
+}
+
+void MainWindow::loadSharper()
+{
+    m_sharpenTimer.stop();
+    const QImage &shown = m_view->image();
+    if (m_shownPath.isEmpty() || m_view->path() != m_shownPath || shown.isNull())
+        return; // another image
+    if (m_view->zoom() * m_view->imageSize().width() <= shown.width() * 1.05) {
+        m_view->rearmFullResolution(); // sharp enough after all, for now
+        return;
+    }
+    const QSize bound = sharperBound();
+    m_loadingFull = true;
+    // A decode at a bound is kept for later (it needs the metadata for that); a full one is not.
+    m_loader.load(m_shownPath, bound, m_view->page(), !bound.isEmpty());
 }
 
 void MainWindow::showCurrent()
@@ -968,6 +1010,7 @@ void MainWindow::showCurrent()
         m_previousPath = m_shownPath;
     m_shownPath = path;
     m_loadingFull = false;
+    m_sharpenTimer.stop();
     watchShownFile();
     // Free the previous image first, unless its view settings are to be kept, or it is to
     // fade into the next one (then a slow load shows it with the busy line).
@@ -1010,6 +1053,7 @@ void MainWindow::imageLoaded(const LoadResult &result)
         m_loadingFull = false;
         m_view->replacePixels(result.image);
         updateHistogram();
+        preloadNeighbors(); // the load dropped the queued preloads
         return;
     }
     if (!result.error.isEmpty())
@@ -1052,6 +1096,20 @@ void MainWindow::preloadNeighbors()
 
 void MainWindow::updateStatus()
 {
+    m_status->setText(statusText());
+    refreshFileList();
+    updateChrome();
+}
+
+void MainWindow::updateViewStatus()
+{
+    m_status->setText(statusText());
+    if (m_controls)
+        m_controls->setZoom(m_view->zoom());
+}
+
+QString MainWindow::statusText() const
+{
     QStringList parts;
     if (!m_playlist.isEmpty())
         parts << tr("%1 of %2").arg(m_playlist.index() + 1).arg(m_playlist.count());
@@ -1077,9 +1135,7 @@ void MainWindow::updateStatus()
         parts << tr("filter: %1").arg(m_imageFilter.describe());
     if (!m_playlist.filter().isEmpty())
         parts << tr("name: %1").arg(m_playlist.filter());
-    m_status->setText(parts.join(QStringLiteral("   ")));
-    refreshFileList();
-    updateChrome();
+    return parts.join(QStringLiteral("   "));
 }
 
 void MainWindow::updateHistogram()
@@ -1708,14 +1764,26 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     return QMainWindow::eventFilter(watched, event);
 }
 
+void MainWindow::showPixel(const QPoint &at, const QColor &color)
+{
+    showPixel(at, color, color.alpha() == 0 ? QStringLiteral("transparent") : colorName(color));
+}
+
+void MainWindow::step(void (Playlist::*move)())
+{
+    // Unreadable files are skipped in the direction of travel.
+    m_stepDirection = move == &Playlist::next ? 1 : move == &Playlist::previous ? -1 : 0;
+    m_skipped = 0;
+    (m_playlist.*move)();
+    showCurrent();
+}
+
 void MainWindow::mousePressEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::BackButton) {
-        m_playlist.previous();
-        showCurrent();
+        step(&Playlist::previous);
     } else if (event->button() == Qt::ForwardButton) {
-        m_playlist.next();
-        showCurrent();
+        step(&Playlist::next);
     } else {
         QMainWindow::mousePressEvent(event);
     }

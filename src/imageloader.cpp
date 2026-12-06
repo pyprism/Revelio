@@ -153,13 +153,17 @@ ImageLoader::~ImageLoader()
 void ImageLoader::cancel()
 {
     ++m_generation;
+    m_awaitFile.clear();
     m_pool.clear(); // drop queued requests; a running decode is discarded on arrival
+    const QMutexLocker locker(&m_runningMutex);
+    m_queued.clear();
 }
 
 void ImageLoader::clearCache()
 {
     ++m_epoch; // decodes still running must not refill the cache
     m_cache.clear();
+    m_bounds.clear();
 }
 
 void ImageLoader::setCacheLimit(int megabytes)
@@ -167,24 +171,106 @@ void ImageLoader::setCacheLimit(int megabytes)
     m_cache.setMaxCost(qMax(0, megabytes) * 1024);
 }
 
-QString ImageLoader::cacheKey(const QString &path, const QSize &bound, int page)
+QString ImageLoader::fileKey(const QString &path, int page)
 {
     const QFileInfo info(path);
-    return QStringLiteral("%1|%2|%3|%4x%5|%6")
+    return QStringLiteral("%1|%2|%3|%4")
         .arg(path)
         .arg(info.lastModified().toMSecsSinceEpoch())
         .arg(info.size())
-        .arg(bound.width())
-        .arg(bound.height())
         .arg(page);
 }
 
-void ImageLoader::store(const QString &key, const LoadResult &result)
+QString ImageLoader::cacheKey(const QString &file, const QSize &bound)
+{
+    return QStringLiteral("%1|%2x%3").arg(file).arg(bound.width()).arg(bound.height());
+}
+
+namespace {
+// Whether a decode at `have` is at least as sharp as one at `want` (empty: full size).
+bool covers(const QSize &have, const QSize &want)
+{
+    if (have.isEmpty())
+        return true;
+    return !want.isEmpty() && have.width() >= want.width() && have.height() >= want.height();
+}
+} // namespace
+
+const LoadResult *ImageLoader::cached(const QString &file, const QSize &bound) const
+{
+    const auto bounds = m_bounds.constFind(file);
+    if (bounds == m_bounds.constEnd())
+        return nullptr;
+    for (const QSize &have : *bounds) {
+        const LoadResult *result = m_cache.object(cacheKey(file, have));
+        // A picture smaller than its bound was decoded whole, which serves any bound.
+        if (result && (covers(have, bound) || !result->isReduced()))
+            return result;
+    }
+    return nullptr;
+}
+
+void ImageLoader::store(const QString &file, const QSize &bound, const LoadResult &result)
 {
     if (!result.error.isEmpty() || result.animated || result.svg)
         return;
+    // Forget bounds whose entries the cache has since dropped.
+    for (auto it = m_bounds.begin(); it != m_bounds.end();) {
+        it->removeIf([&](const QSize &have) { return !m_cache.contains(cacheKey(it.key(), have)); });
+        it = it->isEmpty() ? m_bounds.erase(it) : std::next(it);
+    }
     // QCache refuses entries larger than its limit, which is what we want.
-    m_cache.insert(key, new LoadResult(result), int(result.image.sizeInBytes() / 1024) + 1);
+    if (m_cache.insert(cacheKey(file, bound), new LoadResult(result),
+                       int(result.image.sizeInBytes() / 1024) + 1)) {
+        QList<QSize> &bounds = m_bounds[file];
+        if (!bounds.contains(bound))
+            bounds.append(bound);
+    }
+}
+
+void ImageLoader::started(const QString &file, const Running &running)
+{
+    const QMutexLocker locker(&m_runningMutex);
+    if (m_queued.value(file) == running.bound)
+        m_queued.remove(file);
+    m_running.insert(file, running);
+}
+
+// Returns whether a load() is waiting for this decode.
+bool ImageLoader::finished(const QString &file, const QSize &bound)
+{
+    {
+        const QMutexLocker locker(&m_runningMutex);
+        for (auto it = m_running.find(file); it != m_running.end() && it.key() == file; ++it) {
+            if (it->bound == bound) {
+                m_running.erase(it);
+                break;
+            }
+        }
+    }
+    return m_awaitFile == file && covers(bound, m_awaitBound);
+}
+
+bool ImageLoader::isPending(const QString &file, const QSize &bound, bool withMetadata) const
+{
+    const QMutexLocker locker(&m_runningMutex);
+    if (const auto queued = m_queued.constFind(file); queued != m_queued.cend() && covers(*queued, bound))
+        return true;
+    for (auto it = m_running.constFind(file); it != m_running.cend() && it.key() == file; ++it) {
+        if (covers(it->bound, bound) && (it->withMetadata || !withMetadata) && it->epoch == m_epoch)
+            return true;
+    }
+    return false;
+}
+
+void ImageLoader::deliver(const LoadResult &result, const QString &file, const QSize &bound,
+                          quint64 generation)
+{
+    const bool awaited = finished(file, bound);
+    if (generation == m_generation || awaited) {
+        m_awaitFile.clear();
+        emit loaded(result);
+    }
 }
 
 void ImageLoader::load(const QString &path, const QSize &bound, int page, bool withMetadata)
@@ -192,10 +278,10 @@ void ImageLoader::load(const QString &path, const QSize &bound, int page, bool w
     cancel();
     const quint64 generation = m_generation;
     const quint64 epoch = m_epoch;
-    const QString key = cacheKey(path, bound, page);
+    const QString file = fileKey(path, page);
 
-    if (const LoadResult *cached = m_cache.object(key)) {
-        const LoadResult result = *cached;
+    if (const LoadResult *found = cached(file, bound)) {
+        const LoadResult result = *found;
         QMetaObject::invokeMethod(this, [this, result, generation] {
             if (generation == m_generation)
                 emit loaded(result);
@@ -203,14 +289,21 @@ void ImageLoader::load(const QString &path, const QSize &bound, int page, bool w
         return;
     }
 
-    m_pool.start([this, path, bound, page, key, generation, epoch, withMetadata] {
+    // The worker is decoding this picture already (a preload, usually): wait for it.
+    if (isPending(file, bound, withMetadata)) { // cancel() has dropped what was queued
+        m_awaitFile = file;
+        m_awaitBound = bound;
+        return;
+    }
+
+    m_pool.start([this, path, bound, page, file, generation, epoch, withMetadata] {
+        started(file, {bound, withMetadata, epoch});
         const LoadResult result = decode(path, bound, page, withMetadata);
-        QMetaObject::invokeMethod(this, [this, result, key, generation, epoch, withMetadata] {
+        QMetaObject::invokeMethod(this, [this, result, file, bound, generation, epoch, withMetadata] {
             // A result without metadata must not later stand in for a complete one.
             if (epoch == m_epoch && withMetadata)
-                store(key, result);
-            if (generation == m_generation)
-                emit loaded(result);
+                store(file, bound, result);
+            deliver(result, file, bound, generation);
         }, Qt::QueuedConnection);
     }, 1);
 }
@@ -219,14 +312,21 @@ void ImageLoader::preload(const QStringList &paths, const QSize &bound)
 {
     const quint64 epoch = m_epoch;
     for (const QString &path : paths) {
-        const QString key = cacheKey(path, bound, 0);
-        if (m_cache.contains(key))
+        const QString file = fileKey(path, 0);
+        if (cached(file, bound) || isPending(file, bound, true))
             continue;
-        m_pool.start([this, path, bound, key, epoch] {
+        {
+            const QMutexLocker locker(&m_runningMutex);
+            m_queued.insert(file, bound);
+        }
+        m_pool.start([this, path, bound, file, epoch] {
+            started(file, {bound, true, epoch});
             const LoadResult result = decode(path, bound, 0);
-            QMetaObject::invokeMethod(this, [this, result, key, epoch] {
+            QMetaObject::invokeMethod(this, [this, result, file, bound, epoch] {
                 if (epoch == m_epoch)
-                    store(key, result);
+                    store(file, bound, result);
+                // Preloads carry no generation of their own: only a waiting load() takes them.
+                deliver(result, file, bound, quint64(-1));
             }, Qt::QueuedConnection);
         }, 0);
     }

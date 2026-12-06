@@ -250,8 +250,9 @@ void Playlist::remove(const QString &path)
     m_files.removeAt(at);
     if (at < m_index)
         --m_index;
+    // The last file went: the first comes next when browsing wraps, else the new last.
     if (m_index >= m_files.size())
-        m_index = m_files.isEmpty() ? -1 : 0;
+        m_index = m_files.isEmpty() ? -1 : m_wraps ? 0 : int(m_files.size()) - 1;
 }
 
 void Playlist::rename(const QString &from, const QString &to)

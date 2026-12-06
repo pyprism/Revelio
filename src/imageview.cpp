@@ -12,6 +12,7 @@
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QScrollBar>
 #include <QSvgRenderer>
 #include <QVariantAnimation>
@@ -86,7 +87,12 @@ void ImageView::setImage(const LoadResult &result)
         m_fadeFrom = QPixmap();
     }
     if (m_transitions && hasImage() && isVisible() && result.error.isEmpty()) {
-        m_fadeFrom = grab();
+        // The image alone: the controls and messages on top of it stay where they are.
+        const qreal dpr = devicePixelRatioF();
+        m_fadeFrom = QPixmap((QSizeF(size()) * dpr).toSize());
+        m_fadeFrom.setDevicePixelRatio(dpr);
+        m_fadeFrom.fill(Qt::transparent);
+        render(&m_fadeFrom, QPoint(), QRegion(), QWidget::DrawWindowBackground);
         if (!m_fade) {
             m_fade = new QVariantAnimation(this);
             m_fade->setStartValue(1.0);
@@ -159,6 +165,8 @@ void ImageView::replacePixels(const QImage &image)
         return;
     m_image = image;
     m_clipMask = QImage();
+    m_requestedFull = false; // the new pixels may still be too few, after a resize
+    viewChanged();
     update();
 }
 
@@ -392,9 +400,10 @@ void ImageView::pan(const QPointF &delta)
 
 void ImageView::viewChanged()
 {
-    // Ask for the full decode once the reduced one would look soft.
+    // Ask for the full decode once the reduced one would look soft, or when the loupe
+    // shows single pixels.
     if (!m_requestedFull && !m_image.isNull() && m_image.width() < m_fullSize.width()
-        && zoom() * m_fullSize.width() > m_image.width() * 1.05) {
+        && (zoom() * m_fullSize.width() > m_image.width() * 1.05 || m_loupe)) {
         m_requestedFull = true;
         emit fullResolutionNeeded();
     }
@@ -572,6 +581,8 @@ void ImageView::setGuides(Guides guides)
 void ImageView::setLoupe(bool loupe)
 {
     m_loupe = loupe;
+    if (loupe)
+        viewChanged(); // the file's own pixels, not the reduced ones
     update();
 }
 
@@ -691,8 +702,15 @@ void ImageView::paintEvent(QPaintEvent *)
 
     const QRectF full{QPointF(), QSizeF(imageSize())};
     const QTransform transform = imageTransform();
-    if (m_background == Background::Checkerboard && (m_svg || m_image.hasAlphaChannel()))
-        painter.fillRect(transform.mapRect(full), checkerboard());
+    if (m_background == Background::Checkerboard && (m_svg || m_image.hasAlphaChannel())) {
+        if (transform.type() <= QTransform::TxScale) {
+            painter.fillRect(transform.mapRect(full), checkerboard());
+        } else { // tilted: only the image, not the corners of the box around it
+            QPainterPath outline;
+            outline.addPolygon(transform.map(QPolygonF(full)));
+            painter.fillPath(outline, checkerboard());
+        }
+    }
 
     painter.save();
     // Keep hard pixel edges when magnifying.

@@ -26,6 +26,25 @@
 #include <QTest>
 #include <QTimer>
 
+#include <QMutex>
+
+namespace {
+// The files ImageLoader decodes, in order.
+QMutex decodedMutex;
+QStringList decoded;
+void recordDecode(const QString &path, const QSize &, bool finished)
+{
+    const QMutexLocker locker(&decodedMutex);
+    if (!finished)
+        decoded << QFileInfo(path).fileName();
+}
+QStringList takeDecoded()
+{
+    const QMutexLocker locker(&decodedMutex);
+    return std::exchange(decoded, {});
+}
+} // namespace
+
 // A small web server on this computer, so that downloads can be tested without the internet.
 class TestServer : public QObject
 {
@@ -366,6 +385,8 @@ private slots:
             QCOMPARE(counts, QList<int>({1, 2}));
         }
         // A new run: the windows and tabs are as they were, at the same images.
+        ImageLoader::setDecodeObserver(recordDecode);
+        takeDecoded();
         MainWindow again;
         again.resize(900, 600);
         again.show();
@@ -378,6 +399,12 @@ private slots:
             (w->tabCount() == 2 ? tabbed : single) = w;
         QTRY_VERIFY(tabbed && single);
         QTRY_COMPARE(title(*tabbed), QStringLiteral("a2.png")); // the active tab, at the same image
+        QTRY_COMPARE(title(*single), QStringLiteral("c1.png"));
+        QTest::qWait(200);
+        ImageLoader::setDecodeObserver(nullptr);
+        // The tab that is not shown has read nothing yet.
+        QVERIFY2(!takeDecoded().contains("b1.png"), "a tab in the background was opened");
+        QCOMPARE(tabs(*tabbed)->tabText(1), QStringLiteral("b1.png"));
         tabs(*tabbed)->setCurrentIndex(1);
         QTRY_COMPARE(title(*tabbed), QStringLiteral("b1.png"));
         QCOMPARE(tabbed->tabCount(), 2);
@@ -386,6 +413,37 @@ private slots:
             if (w != &again)
                 w->close();
         }
+    }
+
+    // The second tab was the active one: the first, restored in the background, still
+    // shows its folder when chosen, and stays in the saved session.
+    void aBackgroundFirstTabComesBack()
+    {
+        QSettings().setValue("session/restoreTabs", true);
+        QTemporaryDir a, b;
+        folder(a, {"a1.png", "a2.png"});
+        folder(b, {"b1.png"});
+        {
+            MainWindow window;
+            window.show();
+            window.open({a.path()});
+            QTRY_COMPARE(title(window), QStringLiteral("a1.png"));
+            window.newTab({b.path()});
+            QTRY_COMPARE(title(window), QStringLiteral("b1.png"));
+            MainWindow::saveSessionNow();
+        }
+        MainWindow again;
+        again.show();
+        QVERIFY(again.restoreSession());
+        QTRY_COMPARE(title(again), QStringLiteral("b1.png"));
+        QCOMPARE(again.currentTab(), 1);
+        MainWindow::saveSessionNow();
+        const QJsonArray tabsSaved = QJsonDocument::fromJson(QSettings().value("session/windows").toString().toUtf8())
+                                         .array().first().toObject()["tabs"].toArray();
+        QCOMPARE(tabsSaved.size(), 2);
+        QCOMPARE(tabsSaved.at(0).toObject()["directory"].toString(), a.path());
+        tabs(again)->setCurrentIndex(0);
+        QTRY_COMPARE(title(again), QStringLiteral("a1.png"));
     }
 
     void aSavedListWithoutAFolderComesBack()
@@ -402,11 +460,19 @@ private slots:
             QTRY_COMPARE(title(window), QStringLiteral("z.png"));
             MainWindow::saveSessionNow();
         }
+        ImageLoader::setDecodeObserver(recordDecode);
+        takeDecoded();
         MainWindow again;
         again.show();
         QVERIFY(again.restoreSession());
         QTRY_COMPARE(title(again), QStringLiteral("z.png"));
         QTRY_VERIFY(status(again).startsWith("2 of 2"));
+        QTRY_VERIFY(view(again)->hasImage());
+        QTest::qWait(100);
+        ImageLoader::setDecodeObserver(nullptr);
+        // The saved image is the first one decoded; x.png only as a neighbor, after it.
+        const QStringList order = takeDecoded();
+        QVERIFY2(!order.isEmpty() && order.first() == "z.png", qPrintable(order.join(' ')));
     }
 
     void nothingIsRestoredWhenNothingWasSaved()
