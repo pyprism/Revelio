@@ -11,17 +11,38 @@
 
 <p align="center">
   <a href="#download">Download</a> ·
+  <a href="#made-for-color-blind-eyes">Color vision</a> ·
   <a href="#why-revelio">Why Revelio</a> ·
   <a href="#quick-tour">Quick tour</a> ·
   <a href="#shortcuts-worth-learning">Shortcuts</a> ·
-  <a href="#for-color-blind-viewers">Color vision</a> ·
   <a href="#more-details">More details</a>
 </p>
 
-Revelio is a free image viewer for Windows, macOS and Linux. It opens almost any picture you have,
-from phone photos to camera RAW files, and moves to the next one the moment you press a key. It
-needs no account, sends nothing anywhere, and stays light on memory even with folders of
-thousands of photos.
+**Revelio is the image viewer that adjusts to your color vision.** About one man in twelve, and
+one woman in two hundred, sees some colors as the same: red and green, or blue and yellow. A
+one-minute test tunes Revelio to your eyes, and from then on it shows your pictures with those
+colors pulled apart. It also names any color you point at, and can gray out everything except
+one color family.
+
+Underneath, it is a fast, free viewer for Windows, macOS and Linux that opens almost any picture,
+from phone photos to camera RAW files, needs no account and sends nothing anywhere.
+
+<table>
+  <tr>
+    <th width="33%">What most people see</th>
+    <th width="33%">Green-blind vision, simulated</th>
+    <th width="33%">Green-blind vision, with Revelio</th>
+  </tr>
+  <tr>
+    <td><img src=".github/assets/colorvision-original.png" alt="A pie chart with red Apples, green Pears, brown Plums and yellow-green Limes, and a plate of colored dots: a pink shape among green dots."></td>
+    <td><img src=".github/assets/colorvision-simulated.png" alt="The same chart and plate as a green-blind viewer sees them: Apples and Pears are the same olive, and the shape in the plate has vanished into gray dots."></td>
+    <td><img src=".github/assets/colorvision-corrected.png" alt="The same chart and plate after Revelio's correction, as the green-blind viewer sees them: Apples are gray, Pears olive, and the shape stands out in blue."></td>
+  </tr>
+</table>
+
+<sub>The middle and right columns simulate complete green blindness (deuteranopia) with the
+Machado, Oliveira and Fernandes model, the same one Revelio uses. Most color-blind people see
+more than this, and Revelio's test tunes the correction to how much.</sub>
 
 ## Download
 
@@ -66,9 +87,64 @@ ARM computers, such as laptops with a Snapdragon chip. Older versions and checks
 - **Ubuntu or Debian:** `sudo apt install ./revelio_amd64.deb`
 - **Fedora:** `sudo dnf install ./revelio.x86_64.rpm`
 
-Then open any picture with Revelio, or drop a folder onto its window.
+Then open any picture with Revelio, or drop a folder onto its window. To tune the colors, choose
+**View › Color Vision › Tune for My Color Vision**.
+
+## Made for color-blind eyes
+
+Revelio gives color-blind viewers three tools. Use any of them alone or together.
+
+### 1. Colors corrected for your eyes
+
+Choose **View › Color Vision › Tune for My Color Vision**. Revelio shows four panels of colored
+dots with shapes hidden in them.
+
+<p align="center">
+  <img src=".github/assets/colorvision-tuning.png" alt="The tuning window: four panels, A to D, each with three dot plates. Each panel shows the plates through a different correction, and you pick the one where the shapes are clearest." width="720">
+</p>
+
+1. Pick the panel where the shapes stand out most. That tells Revelio which colors you confuse:
+   red-weak (protan), green-weak (deutan) or blue-weak (tritan).
+2. Pick the weakest panel where you can still see every shape. That sets the strength, so mild
+   color blindness gets a gentle correction and colors stay as natural as possible.
+3. Compare before and after on the picture you have open, adjust the strength if you like, and
+   save.
+
+From then on every picture you open is corrected, including animations, vector images, pasted
+images and the Compare view. Press **D** to switch between corrected and original colors at any
+time, and use **View › Color Vision › Correction Strength** to make it gentler or stronger.
+
+### 2. Every color has a name
+
+Point at any part of a picture and the info line names its color in plain words, such as "dark
+red", "olive", "light blue" or "grayish red". Press **C** to copy the color, and Revelio tells you its
+name as it copies. The names always describe the original colors, even while correction is on.
+
+### 3. One color at a time
+
+Point at a color and press **G**. Revelio keeps that color family, all the reds for example, and
+turns everything else gray, so you can find every red berry, warning sign or chart line at a
+glance. Press **G** again to see all colors, or pick a family from **View › Color Vision ›
+Highlight Only**.
+
+### What it changes, and what it doesn't
+
+- **Only the screen changes.** Saved files, copies, the histogram and the color readout keep the
+  original colors.
+- **It makes confusing colors easier to tell apart.** It cannot give you normal color vision, and
+  the tuning is not a medical test.
+- **It does not slow you down.** Revelio corrects the next pictures while it preloads them, so
+  they still appear the moment you press a key.
+- File list thumbnails stay uncorrected, so they load as quickly as before.
+
+The correction is daltonization based on a published model of color vision deficiency (Machado,
+Oliveira and Fernandes, 2009), with correction matrices checked against simulated viewers for all
+three types.
 
 ## Why Revelio
+
+**It sees colors your way.** Tuned correction, color names and one-color highlighting, described
+[above](#made-for-color-blind-eyes).
 
 **It is fast where you feel it.** Revelio decodes the next pictures while you look at the current
 one, two ahead in the direction you are going, so pressing → shows the next photo instantly. Hold
@@ -81,10 +157,6 @@ power-saving mode are one setting away for older machines and long flights.
 **It opens nearly everything.** JPEG, PNG, GIF, WebP, TIFF, HEIC, AVIF, JPEG XL, camera RAW from
 every major brand, Photoshop files, OpenEXR and more, including animated GIF and WebP and
 multi-page TIFF. The full list is under [More details](#more-details).
-
-**It helps color-blind viewers.** A one-minute test tunes Revelio to your eyes, then every picture
-is shown with colors you can tell apart. Colors also have names, and you can show one color
-family at a time. See [For color-blind viewers](#for-color-blind-viewers).
 
 **It keeps your photos private.** Revelio never connects to the internet on its own. Opening a web
 address or a photo's location on a map asks you first.
@@ -119,6 +191,7 @@ On a Mac, use **⌘** wherever this table says **Ctrl**.
 
 | Key | Does | Key | Does |
 |---|---|---|---|
+| **D** | Corrected or original colors | **G** | Show only the color under the pointer |
 | **→** / **←** | Next / previous picture | **F** | Fit to window |
 | **Home** / **End** | First / last picture | **1** | Actual size |
 | **Space** | Play or pause an animation | **+** / **-** | Zoom in / out |
@@ -126,34 +199,13 @@ On a Mac, use **⌘** wherever this table says **Ctrl**.
 | **F5** | Slideshow | **R** / **Shift+R** | Rotate right / left |
 | **Ctrl+K** | Find any command | **I** | Photo details |
 | **?** | All shortcuts | **B** | File list |
-| **F2** | Rename | **C** | Copy the color under the pointer |
+| **F2** | Rename | **C** | Copy the color under the pointer, with its name |
 | **Delete** | Move to trash | **T** | Flip back to the previous picture |
 | **Ctrl+Z** | Undo the last file change | **J** | Jump to a picture by number |
 | **Ctrl+F** | Filter by name | **Ctrl+T** | New tab |
 | **Ctrl+E** | Open in your chosen editor | **Ctrl+C** | Copy the picture |
-| **D** | Color correction on or off | **G** | Show only the color under the pointer |
 
 Change any of them in **Preferences › Keyboard** (**Ctrl+,**).
-
-## For color-blind viewers
-
-About one man in twelve, and one woman in two hundred, sees some colors as the same. Revelio can
-adjust the colors on screen so that they look different again.
-
-1. Choose **View › Color Vision › Tune for My Color Vision**. You will see panels of colored dots
-   with shapes hidden in them; pick the panel where the shapes stand out most, then the weakest
-   panel where they still show. It takes about a minute, and it tunes Revelio to your eyes on your
-   screen. It is not a medical test.
-2. From then on, every picture appears with adjusted colors. Press **D** to compare with the
-   original at any time.
-3. Point at anything and the info line names its color, such as "dark olive" or "light blue".
-   **C** copies the color and tells you its name.
-4. Press **G** to keep only the color family under the pointer, all reds for example, and turn
-   everything else gray. Press **G** again to see all colors.
-
-Only the screen changes: saved files, copies and color readings always keep the original colors.
-The adjustment is based on a published model of color vision (Machado, Oliveira and Fernandes,
-2009) and works for red-weak, green-weak and blue-weak vision.
 
 ## More details
 
@@ -197,8 +249,8 @@ difference overlays; contact sheets; EXIF, IPTC and XMP metadata, color profile,
 pixel inspector with hex, RGB, HSL and a color name; photo location on openstreetmap.org (after
 asking).
 
-**Color vision:** a tuned color correction for red-weak, green-weak and blue-weak vision, color
-names, and a highlight that keeps one color family.
+**Color vision:** a correction tuned to red-weak, green-weak or blue-weak vision and its strength,
+color names in plain words, and a highlight that keeps one color family.
 
 **Files:** rename, copy, move, trash, print, save a copy with or without metadata; batch rename,
 copy, move, trash, convert, resize and rotate, with progress and cancel; undo; resize for sharing,

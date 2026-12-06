@@ -257,7 +257,7 @@ void ColorVisionDialog::showResult()
                                  "View &gt; Color Vision.</p>")
                             : tr("<h3>Your correction: %1</h3><p>Colors are adjusted so that the ones "
                                  "you might confuse look different. Press %2 to turn it off or on; "
-                                 "the color names in the status bar always describe the original "
+                                 "the color names in the info line always describe the original "
                                  "colors.</p>")
                                   .arg(typeName(m_type), m_toggleKey.toHtmlEscaped()));
     {
