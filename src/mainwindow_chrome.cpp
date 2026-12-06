@@ -500,14 +500,22 @@ void MainWindow::copyPixel(int format)
         const QPoint at = m_pixelAt;
         const QString path = m_pixelPath;
         withFullImage([this, format, at, path](const QImage &) {
-            const QImage &image = m_view->image();
-            if (m_view->path() != path || image.size() != m_view->imageSize() || !image.rect().contains(at))
+            if (m_view->path() != path)
                 return;
-            showPixel(at, image.pixelColor(at));
-            copyPixel(format);
+            const QImage &image = m_view->image();
+            // A decoder whose picture differs from the size it announced: the color
+            // under the pointer is the best there is.
+            if (image.size() == m_view->imageSize() && image.rect().contains(at))
+                showPixel(at, image.pixelColor(at));
+            copyColorText(format);
         });
         return;
     }
+    copyColorText(format);
+}
+
+void MainWindow::copyColorText(int format)
+{
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const bool cycling = format < 0;
     if (cycling)

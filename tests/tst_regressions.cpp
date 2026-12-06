@@ -613,6 +613,24 @@ private slots:
         QCOMPARE(view(window)->image().pixelColor(5, 5), QColor(Qt::blue));
     }
 
+    // Zooming in while the next page is on its way must not bring the old page back.
+    void i25b_zoomingDuringAPageChangeKeepsTheNewPage()
+    {
+        MainWindow window;
+        window.resize(300, 300);
+        window.show();
+        window.open({QStringLiteral(TEST_DATA_DIR "/bigpages.tiff")});
+        QTRY_VERIFY(view(window)->hasImage());
+        trigger(window, "nextPage");
+        trigger(window, "actualSize"); // before page 2 has arrived
+        QTRY_COMPARE(view(window)->page(), 1);
+        QTest::qWait(300);
+        QCOMPARE(view(window)->page(), 1);
+        trigger(window, "actualSize");
+        QTRY_COMPARE(view(window)->image().width(), 3000);
+        QCOMPARE(view(window)->image().pixelColor(5, 5), QColor(Qt::blue));
+    }
+
     void i28_hugeSvgIsNotRendered()
     {
         QTemporaryDir dir;

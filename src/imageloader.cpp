@@ -217,6 +217,11 @@ void ImageLoader::clearCache()
     ++m_epoch; // decodes still running must not refill the cache
     m_cache.clear();
     m_bounds.clear();
+    // Preloads not started would be thrown away too, and would keep the same files
+    // from being preloaded again meanwhile.
+    m_preloadPool.clear();
+    const QMutexLocker locker(&m_runningMutex);
+    m_queued.clear();
 }
 
 void ImageLoader::setCacheLimit(int megabytes)
@@ -375,7 +380,9 @@ void ImageLoader::load(const QString &path, const QSize &bound, int page)
 
     // The launch decoded this picture before the window existed, or is decoding it.
     if (Ahead &state = ahead(); !state.path.isEmpty()) {
-        if (state.path == path && page == 0 && covers(state.bound, bound)) {
+        // One loader takes it over; another one decodes for itself.
+        if (state.path == path && page == 0 && covers(state.bound, bound)
+            && (!state.waiting || state.waiting == this)) {
             if (state.result) {
                 const Ahead taken = std::exchange(state, Ahead());
                 QMetaObject::invokeMethod(this, [this, taken, generation, epoch] {

@@ -200,10 +200,9 @@ MetadataRows readMetadata(const LoadResult &result)
             channels = 1;
         else if (pixels.colorModel() == QPixelFormat::CMYK)
             channels = 4;
-        // A palette with transparency counts as alpha, which its pixel format does not say.
-        if (result.sourceFormat != QImage::Format_Invalid
-                ? pixels.alphaUsage() == QPixelFormat::UsesAlpha
-                : result.image.hasAlphaChannel())
+        // From the image, not the format: a palette with transparency has alpha, which
+        // its pixel format does not say. A converted image kept alpha exactly when it had it.
+        if (result.image.hasAlphaChannel())
             ++channels;
         rows.append({tr("Channels"), QString::number(channels)});
     }

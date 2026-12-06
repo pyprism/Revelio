@@ -249,6 +249,22 @@ private slots:
         QTRY_COMPARE(QApplication::clipboard()->text(), QStringLiteral("#000000"));
     }
 
+    // The loupe magnifies the file's own pixels, not the reduced picture's.
+    void loupeShowsTheFilesPixels()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QImage(2400, 1600, QImage::Format_RGB32).save(dir.filePath("big.png")));
+        MainWindow window;
+        window.resize(700, 500);
+        window.show();
+        window.open({dir.filePath("big.png")});
+        auto *shown = window.findChild<ImageView *>();
+        QTRY_VERIFY(shown->hasImage());
+        QVERIFY(shown->image().width() < 2400);
+        window.findChild<QAction *>("loupe")->trigger();
+        QTRY_COMPARE(shown->image().width(), 2400);
+    }
+
     void showOriginalIgnoresRotationUntilSwitchedBack()
     {
         ImageView view;
@@ -449,6 +465,19 @@ private slots:
         QTRY_COMPARE(view.frameIndex(), frames - 1);
         view.nextFrame();
         QTRY_COMPARE(view.frameIndex(), 0);
+    }
+
+    // Stepping by hand before a pass has played still tells how long the animation is.
+    void animationLengthIsKnownAfterSteppingByHand()
+    {
+        ImageView view;
+        view.resize(200, 200);
+        view.show();
+        view.setLoopMode(Animator::Loop::Once);
+        show(view, QStringLiteral(TEST_DATA_DIR "/anim.gif"));
+        view.nextFrame(); // pauses, before the first pass is over
+        QTRY_VERIFY(view.isAnimationPaused());
+        QTRY_VERIFY(view.animationDuration() > 0);
     }
 
     void animationLoopModesEndOnTheChosenFrame()

@@ -25,6 +25,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QSignalSpy>
 #include <QTest>
 #include <QVariantAnimation>
 
@@ -358,6 +359,51 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(1), 15000);
         QTest::qWait(200);
         QCOMPARE(decodeCount(files.at(1)), 1);
+    }
+
+    // Preloads queued when the cache is cleared do not keep those files from being
+    // preloaded again, and what is preloaded then serves a load.
+    void clearingTheCacheLetsQueuedFilesPreloadAgain()
+    {
+        QTemporaryDir dir;
+        const QStringList files = pictureFolder(dir, 2);
+        const QSize bound(1280, 800);
+        ImageLoader loader;
+        const ReleaseOnExit releaseFirst;
+        holdNextDecode(files.at(0));
+        loader.preload(files, bound); // files[0] runs and is held, files[1] waits its turn
+        QTRY_VERIFY_WITH_TIMEOUT(decodeRunning(files.at(0)), 15000);
+        loader.clearCache();
+        loader.preload({files.at(1)}, bound);
+        release();
+        QTRY_COMPARE_WITH_TIMEOUT(decodeCount(files.at(1), true), 1, 15000);
+        QTest::qWait(50); // the result reaches this thread and the cache
+        QSignalSpy loaded(&loader, &ImageLoader::loaded);
+        loader.load(files.at(1), bound);
+        QTRY_COMPARE(loaded.count(), 1);
+        QCOMPARE(decodeCount(files.at(1)), 1);
+    }
+
+    // Two loaders asking for the launch's picture before its early decode is done: one
+    // takes the decode over, the other decodes for itself, and both deliver.
+    void launchDecodeServesOneLoaderAndNotTheOtherOnly()
+    {
+        QTemporaryDir dir;
+        const QStringList files = pictureFolder(dir, 1);
+        const QSize bound(1280, 800);
+        ImageLoader first;
+        ImageLoader second;
+        const ReleaseOnExit releaseFirst;
+        holdNextDecode(files.at(0));
+        ImageLoader::decodeAhead(files.at(0), QSize(4096, 4096));
+        QTRY_VERIFY_WITH_TIMEOUT(decodeRunning(files.at(0)), 15000);
+        QSignalSpy firstLoaded(&first, &ImageLoader::loaded);
+        QSignalSpy secondLoaded(&second, &ImageLoader::loaded);
+        first.load(files.at(0), bound);
+        second.load(files.at(0), bound);
+        QTRY_COMPARE_WITH_TIMEOUT(secondLoaded.count(), 1, 15000);
+        release();
+        QTRY_COMPARE_WITH_TIMEOUT(firstLoaded.count(), 1, 15000);
     }
 
     // A launch that ends up showing another picture drops the early decode.

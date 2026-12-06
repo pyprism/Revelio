@@ -181,6 +181,7 @@ private:
     void showPixel(const QPoint &at, const QColor &color, const QString &name);
     void showPixel(const QPoint &at, const QColor &color); // named here
     void copyPixel(int format);
+    void copyColorText(int format); // the color last read, without reading the file
     void installCommandLineTool();
     void createViewExtras(QMenu *view, QMenu *animation);
     void createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu *go, QMenu *favorites,

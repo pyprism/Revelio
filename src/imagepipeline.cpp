@@ -33,6 +33,7 @@ ImagePipeline::ImagePipeline(ImageView *view, const Playlist *playlist,
 void ImagePipeline::show(const QString &path)
 {
     m_loadingFull = false;
+    m_showing = true;
     m_sharpenTimer.stop();
     m_loader.load(path, decodeBound());
 }
@@ -40,12 +41,20 @@ void ImagePipeline::show(const QString &path)
 void ImagePipeline::showPage(int page)
 {
     m_loadingFull = false;
+    m_showing = true;
+    m_sharpenTimer.stop();
     m_loader.load(m_shownPath(), decodeBound(), page);
 }
 
 void ImagePipeline::cancel()
 {
     m_loader.cancel();
+    m_showing = false;
+    m_sharpenTimer.stop();
+    if (m_loadingFull) { // the view asked once; let it ask again
+        m_loadingFull = false;
+        m_view->rearmFullResolution();
+    }
 }
 
 QSize ImagePipeline::decodeBound() const
@@ -69,6 +78,8 @@ QSize ImagePipeline::boundFor(const QSize &devicePixels)
 // only the full image will do.
 QSize ImagePipeline::sharperBound() const
 {
+    if (m_view->loupe())
+        return {}; // the loupe shows the file's own pixels
     const QSize bound = decodeBound();
     const QSize full = m_view->imageSize();
     if (full.isEmpty())
@@ -87,8 +98,11 @@ void ImagePipeline::loadSharper()
     const QImage &shown = m_view->image();
     if (path.isEmpty() || m_view->path() != path || shown.isNull())
         return; // another image
-    if (m_view->zoom() * m_view->imageSize().width() <= shown.width() * 1.05) {
-        m_view->rearmFullResolution(); // sharp enough after all, for now
+    // Another page, or the file again, is on its way: what is shown now is not to stay.
+    // Neither is a picture sharp enough after all, unless the loupe needs its pixels.
+    if (m_showing
+        || (!m_view->loupe() && m_view->zoom() * m_view->imageSize().width() <= shown.width() * 1.05)) {
+        m_view->rearmFullResolution();
         return;
     }
     m_loadingFull = true;
@@ -101,11 +115,16 @@ void ImagePipeline::received(const LoadResult &result)
         return;
     if (m_loadingFull) {
         m_loadingFull = false;
+        if (!result.error.isEmpty() || result.image.isNull()) {
+            m_view->rearmFullResolution(); // keep what is shown
+            return;
+        }
         m_view->replacePixels(result.image);
         emit sharpened();
         preloadNeighbors(); // the load dropped the queued preloads
         return;
     }
+    m_showing = false;
     emit shown(result);
 }
 

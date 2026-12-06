@@ -26,10 +26,14 @@ public:
     void setPaused(bool paused)
     {
         m_paused = paused;
-        if (paused)
+        if (paused) {
             m_timer.stop();
-        else
+            // A pass may now never end by itself: count the length while idle.
+            if (!m_reported)
+                QMetaObject::invokeMethod(this, [this] { countLength(); }, Qt::QueuedConnection);
+        } else {
             advance();
+        }
     }
 
     void setSpeed(double speed) { m_speed = qBound(0.1, speed, 10.0); }
@@ -72,6 +76,10 @@ public:
         const int shown = qMax(0, m_reader->currentImageNumber());
         QMetaObject::invokeMethod(owner, [owner, image, shown] { emit owner->frame(image, shown); },
                                   Qt::QueuedConnection);
+        // Stepping by hand leaves no pass from the start to add the delays up in: count
+        // them now, once, after this frame is shown.
+        if (!m_reported)
+            QMetaObject::invokeMethod(this, [this] { countLength(); }, Qt::QueuedConnection);
     }
 
     // The next frame is only scheduled once the screen thread took this one, so
@@ -147,6 +155,28 @@ private:
             if (m_count > 0)
                 emitInfo(m_count, 0);
         }
+    }
+
+    // Reads every frame once to add up the delays; only when playback has not, and may
+    // not (paused, or stepped through by hand).
+    void countLength()
+    {
+        if (m_reported)
+            return;
+        QImageReader reader(m_path, m_format);
+        int frames = 0;
+        qint64 total = 0;
+        QImage image;
+        while (reader.canRead() && reader.read(&image)) {
+            const int stored = reader.nextImageDelay();
+            total += stored > 10 ? stored : 100;
+            ++frames;
+        }
+        if (frames == 0)
+            return;
+        m_tallying = false;
+        m_reported = true;
+        emitInfo(m_count > 0 ? m_count : frames, total);
     }
 
     void reportTally()

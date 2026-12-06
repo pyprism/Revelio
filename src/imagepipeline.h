@@ -66,6 +66,7 @@ private:
     ImageLoader m_loader;
     QTimer m_sharpenTimer;      // a resize comes in many steps: decode once it settles
     bool m_loadingFull = false; // a sharper decode of the shown image, at a larger bound or full size
+    bool m_showing = false;     // a show() or showPage() not yet delivered: nothing to sharpen
     bool m_preload = true;
     int m_travel = 1;
 };
