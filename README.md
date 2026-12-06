@@ -3,69 +3,165 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/pyprism/Revelio/releases/latest"><img src="https://img.shields.io/github/v/release/pyprism/Revelio?label=latest%20version" alt="Latest version"></a>
+  <a href="https://github.com/pyprism/Revelio/releases"><img src="https://img.shields.io/github/downloads/pyprism/Revelio/total" alt="Downloads"></a>
   <a href="https://github.com/pyprism/Revelio/actions/workflows/tests.yml"><img src="https://github.com/pyprism/Revelio/actions/workflows/tests.yml/badge.svg" alt="Tests"></a>
-  <a href="https://github.com/pyprism/Revelio/actions/workflows/release.yml"><img src="https://github.com/pyprism/Revelio/actions/workflows/release.yml/badge.svg" alt="Release"></a>
-  <a href="https://github.com/pyprism/Revelio/releases"><img src="https://img.shields.io/github/downloads/pyprism/Revelio/total" alt="GitHub Downloads (all assets, all releases)"></a>
-  <a href="https://github.com/pyprism/Revelio/releases/latest"><img src="https://img.shields.io/github/v/release/pyprism/Revelio" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a>
-  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="Platforms: Windows, macOS, Linux">
-  <img src="https://img.shields.io/badge/Qt-6.4%2B-41cd52?logo=qt&logoColor=white" alt="Qt 6.4+">
 </p>
 
 <p align="center">
-  <a href="#features">Features</a> ·
-  <a href="#image-formats">Formats</a> ·
-  <a href="#installation">Installation</a> ·
-  <a href="#building-from-source">Building</a> ·
-  <a href="#command-line">Command line</a> ·
-  <a href="#license">License</a>
+  <a href="#download">Download</a> ·
+  <a href="#why-revelio">Why Revelio</a> ·
+  <a href="#quick-tour">Quick tour</a> ·
+  <a href="#shortcuts-worth-learning">Shortcuts</a> ·
+  <a href="#for-color-blind-viewers">Color vision</a> ·
+  <a href="#more-details">More details</a>
 </p>
 
-Revelio is a fast, memory-efficient image viewer for Windows, macOS and Linux, written in C++ with Qt 6.
-It keeps images in memory at screen size and loads the full picture only when you zoom in.
+Revelio is a free image viewer for Windows, macOS and Linux. It opens almost any picture you have,
+from phone photos to camera RAW files, and moves to the next one the moment you press a key. It
+needs no account, sends nothing anywhere, and stays light on memory even with folders of
+thousands of photos.
 
-## Features
+## Download
 
-**Browsing**
+<p align="center">
+  <img src="icon/icon.png" alt="Revelio app icon" width="112">
+</p>
 
-- Open files, folders, recent items, standard input (`revelio -`), drag and drop, or the command line
-- Tabs, each with its own folder, filter and position; windows and tabs restore on start
-- Open an image from an http or https address, after confirmation
-- Natural ordering, with sorting by name, modified or created date, EXIF date taken, size, dimensions or type
-- Filtering by name, extension, date, size, dimensions, shape and camera, with saved searches
-- File list panel, favorites for images and folders, subfolders, and live pickup of folder changes
-- Unreadable files are skipped while stepping through a folder
+<p align="center">
+  <b>Revelio for your computer</b><br>
+  Free and open source. Pick your system; the download starts right away.
+</p>
 
-**Viewing**
+| System | Download |
+|---|---|
+| **Windows 10 and 11** | <a href="https://github.com/pyprism/Revelio/releases/latest/download/Revelio-windows-amd64-setup.exe"><img src="https://img.shields.io/badge/Windows-Download_installer-0078D4?style=for-the-badge" alt="Download for Windows"></a> <a href="https://github.com/pyprism/Revelio/releases/latest/download/Revelio-windows-arm64-setup.exe"><img src="https://img.shields.io/badge/Windows_on_ARM-Installer-0078D4?style=for-the-badge" alt="Download for Windows on ARM"></a> |
+| **macOS 14 or newer**<br>Apple silicon (M1 and later) | <a href="https://github.com/pyprism/Revelio/releases/latest/download/Revelio-macos-arm64.dmg"><img src="https://img.shields.io/badge/macOS-Download_disk_image-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a> |
+| **Linux**, any distribution | <a href="https://github.com/pyprism/Revelio/releases/latest/download/Revelio-x86_64.AppImage"><img src="https://img.shields.io/badge/Linux-AppImage-E95420?style=for-the-badge&logo=linux&logoColor=white" alt="Download the AppImage"></a> <a href="https://github.com/pyprism/Revelio/releases/latest/download/Revelio-aarch64.AppImage"><img src="https://img.shields.io/badge/ARM64-AppImage-E95420?style=for-the-badge" alt="Download the ARM64 AppImage"></a> |
+| **Ubuntu, Debian** | <a href="https://github.com/pyprism/Revelio/releases/latest/download/revelio_amd64.deb"><img src="https://img.shields.io/badge/.deb-64--bit-A81D33?style=for-the-badge&logo=debian&logoColor=white" alt="Download the .deb package"></a> <a href="https://github.com/pyprism/Revelio/releases/latest/download/revelio_arm64.deb"><img src="https://img.shields.io/badge/.deb-ARM64-A81D33?style=for-the-badge" alt="Download the ARM64 .deb package"></a> |
+| **Fedora** | <a href="https://github.com/pyprism/Revelio/releases/latest/download/revelio.x86_64.rpm"><img src="https://img.shields.io/badge/.rpm-64--bit-3C6EB4?style=for-the-badge&logo=fedora&logoColor=white" alt="Download the .rpm package"></a> <a href="https://github.com/pyprism/Revelio/releases/latest/download/revelio.aarch64.rpm"><img src="https://img.shields.io/badge/.rpm-ARM64-3C6EB4?style=for-the-badge" alt="Download the ARM64 .rpm package"></a> |
 
-- Fit to window, width or height; zoom at the pointer by scroll or pinch, optionally animated
-- Rotate by quarter turns or any angle up to 45°, flip, or show the original, all without touching the file
-- Thirds and grid guides, loupe, clipping highlights and region selection (Shift + drag)
-- Animated GIF and WebP with frame stepping, loop modes and frame export; multi-page TIFF; SVG
-- Slideshow with optional fade, side-by-side comparison, blend and pixel-difference overlays, contact sheets
-- EXIF and IPTC metadata (XMP when Exiv2 is built with it), color profile, histogram (also of a region) and a pixel color inspector
-  with RGB, hex, HSL and the nearest color name
-- Show where a photo was taken on openstreetmap.org, after confirmation
+Not sure which one? On Windows and Linux, take the first button in your row; the ARM builds are for
+ARM computers, such as laptops with a Snapdragon chip. Older versions and checksums are on the
+[releases page](https://github.com/pyprism/Revelio/releases).
 
-**File management**
+### Install in under a minute
 
-- Rename, copy, move, trash, copy to the clipboard, print (fit, fill or custom size), or save a copy
-  with or without metadata
-- Batch rename, copy, move, trash, convert, resize and rotate, with progress and cancel
-- Undo for rename, move, copy, trash and conversions
-- Resize for sharing, which strips all metadata including location
-- Duplicate and similar-image finder that asks for review before removing anything
+- **Windows:** run the installer. Windows may warn that the app is unrecognized, because it is not
+  signed with a paid certificate: choose **More info**, then **Run anyway**.
+- **macOS:** open the disk image and drag Revelio to Applications. The app is not signed with an
+  Apple certificate, so before the first launch, paste this into Terminal once:
 
-**Customization**
+  ```bash
+  xattr -dr com.apple.quarantine /Applications/Revelio.app
+  ```
 
-- Light and dark themes (Qt 6.8 or newer), accent color, configurable shortcuts and a command search
-- Low-memory and power-saving modes, and a choice of which formats appear
-- Settings export and import, and a portable mode (`--portable`, or a `revelio.portable` file next to the program)
+- **Linux AppImage:** make it executable and run it; nothing to install.
 
-## Image formats
+  ```bash
+  chmod +x Revelio-x86_64.AppImage && ./Revelio-x86_64.AppImage
+  ```
 
-Revelio reads everything Qt's image plugins support: JPEG, PNG, GIF, BMP, ICO and SVG, plus WebP, TIFF
-and TGA with the Qt Image Formats add-on. For files Qt cannot read, it falls back to the following:
+- **Ubuntu or Debian:** `sudo apt install ./revelio_amd64.deb`
+- **Fedora:** `sudo dnf install ./revelio.x86_64.rpm`
+
+Then open any picture with Revelio, or drop a folder onto its window.
+
+## Why Revelio
+
+**It is fast where you feel it.** Revelio decodes the next pictures while you look at the current
+one, two ahead in the direction you are going, so pressing → shows the next photo instantly. Hold
+the key down and every photo on the way still appears. Pictures open at screen size, and the full
+resolution loads only when you zoom in, so even large photos open quickly and leave memory free.
+
+**It stays light.** Memory use follows your screen, not your files. A low-memory mode and a
+power-saving mode are one setting away for older machines and long flights.
+
+**It opens nearly everything.** JPEG, PNG, GIF, WebP, TIFF, HEIC, AVIF, JPEG XL, camera RAW from
+every major brand, Photoshop files, OpenEXR and more, including animated GIF and WebP and
+multi-page TIFF. The full list is under [More details](#more-details).
+
+**It helps color-blind viewers.** A one-minute test tunes Revelio to your eyes, then every picture
+is shown with colors you can tell apart. Colors also have names, and you can show one color
+family at a time. See [For color-blind viewers](#for-color-blind-viewers).
+
+**It keeps your photos private.** Revelio never connects to the internet on its own. Opening a web
+address or a photo's location on a map asks you first.
+
+**It organizes as well as it shows.** Rename, move, copy and trash files with undo; rename, convert
+and resize hundreds at once; find duplicates and similar shots; filter by name, date, size, camera
+or shape; keep favorites; browse several folders in tabs.
+
+**It respects your keyboard.** Every command has a key you can change, and **Ctrl+K** (**⌘K** on a
+Mac) finds any command by name.
+
+## Quick tour
+
+1. **Open pictures.** Double-click a photo, drag a file or folder onto the window, or press
+   **Ctrl+O** (**⌘O**). Revelio shows the picture and lets you browse its whole folder.
+2. **Browse.** Press **→** and **←**, or use the mouse's back and forward buttons. **Home** and
+   **End** jump to the first and last picture; **X** picks one at random.
+3. **Zoom.** Scroll or pinch to zoom where the pointer is, and drag to move around. **F** fits the
+   picture to the window, **1** shows it at actual size, and a double-click goes full screen.
+4. **Look closer.** **I** shows the photo's details (camera, lens, date, location), **M** a
+   histogram, and **Shift+Z** a loupe that magnifies the pixels under the pointer. **C** copies the
+   color under the pointer, with its name.
+5. **Tidy up.** **F2** renames, **Delete** moves to the trash, and **Ctrl+Z** undoes either. Press
+   **Ctrl+A** to select every file, then use **Tools › Selected Files** to rename, convert or resize them all.
+6. **Show it off.** **F5** starts a slideshow, **F11** goes full screen, and **Esc** brings you back.
+
+Lost? Press **?** to see every shortcut, or **Ctrl+K** to search for a command by name.
+
+## Shortcuts worth learning
+
+On a Mac, use **⌘** wherever this table says **Ctrl**.
+
+| Key | Does | Key | Does |
+|---|---|---|---|
+| **→** / **←** | Next / previous picture | **F** | Fit to window |
+| **Home** / **End** | First / last picture | **1** | Actual size |
+| **Space** | Play or pause an animation | **+** / **-** | Zoom in / out |
+| **F11** | Full screen | **L** | Lock zoom and position while browsing |
+| **F5** | Slideshow | **R** / **Shift+R** | Rotate right / left |
+| **Ctrl+K** | Find any command | **I** | Photo details |
+| **?** | All shortcuts | **B** | File list |
+| **F2** | Rename | **C** | Copy the color under the pointer |
+| **Delete** | Move to trash | **T** | Flip back to the previous picture |
+| **Ctrl+Z** | Undo the last file change | **J** | Jump to a picture by number |
+| **Ctrl+F** | Filter by name | **Ctrl+T** | New tab |
+| **Ctrl+E** | Open in your chosen editor | **Ctrl+C** | Copy the picture |
+| **D** | Color correction on or off | **G** | Show only the color under the pointer |
+
+Change any of them in **Preferences › Keyboard** (**Ctrl+,**).
+
+## For color-blind viewers
+
+About one man in twelve, and one woman in two hundred, sees some colors as the same. Revelio can
+adjust the colors on screen so that they look different again.
+
+1. Choose **View › Color Vision › Tune for My Color Vision**. You will see panels of colored dots
+   with shapes hidden in them; pick the panel where the shapes stand out most, then the weakest
+   panel where they still show. It takes about a minute, and it tunes Revelio to your eyes on your
+   screen. It is not a medical test.
+2. From then on, every picture appears with adjusted colors. Press **D** to compare with the
+   original at any time.
+3. Point at anything and the info line names its color, such as "dark olive" or "light blue".
+   **C** copies the color and tells you its name.
+4. Press **G** to keep only the color family under the pointer, all reds for example, and turn
+   everything else gray. Press **G** again to see all colors.
+
+Only the screen changes: saved files, copies and color readings always keep the original colors.
+The adjustment is based on a published model of color vision (Machado, Oliveira and Fernandes,
+2009) and works for red-weak, green-weak and blue-weak vision.
+
+## More details
+
+<details>
+<summary><b>Supported formats</b></summary>
+
+Revelio reads everything Qt's image plugins support: JPEG, PNG, GIF, BMP, ICO and SVG, plus WebP,
+TIFF and TGA. For other files it uses the following:
 
 | Format | macOS | Windows | Linux |
 |---|---|---|---|
@@ -78,87 +174,45 @@ and TGA with the Qt Image Formats add-on. For files Qt cannot read, it falls bac
 | JPEG 2000 | System | System codec if installed | Not supported |
 | JPEG XR | Not yet | System codec | Not supported |
 
-Unless the system decodes RAW itself, Revelio shows the full-size JPEG preview that nearly every camera
-embeds; it does not develop RAW data. EXR and Radiance HDR images are tone mapped. Files in these
-formats browse, sort, filter, convert and compare like any other. **Tools > Image Formats** lists what
-a particular build can read.
+Unless the system decodes RAW itself, Revelio shows the full-size JPEG preview that nearly every
+camera embeds; it does not develop RAW data. EXR and Radiance HDR images are tone mapped.
+**Tools › Image Formats** lists what your copy can read.
 
-## Installation
+</details>
 
-Each [GitHub release](https://github.com/pyprism/Revelio/releases) ships these packages:
+<details>
+<summary><b>Everything Revelio does</b></summary>
 
-| Platform | Packages | Architectures |
-|---|---|---|
-| Windows | Installer (`.exe`) | amd64, arm64 |
-| macOS | Disk image (`.dmg`) | Apple silicon |
-| Linux | `.deb`, `.rpm`, AppImage | amd64, arm64 |
+**Browsing:** files, folders, recent items, standard input, drag and drop, web addresses (after
+asking); tabs, each with its own folder and filter, restored on start; natural ordering and sorting
+by name, date modified, created or taken, size, dimensions or type; filters by name, extension,
+date, size, dimensions, shape and camera, with saved searches; file list with thumbnails;
+favorites; subfolders; folders that update as files change; unreadable files skipped.
 
-The Windows, macOS and AppImage packages bundle Qt 6.10 or newer and do not read XMP metadata.
-The `.deb` and `.rpm` packages use the distribution's Qt, so the theme setting is unavailable where
-that Qt predates 6.8 (Ubuntu 24.04, for example).
+**Viewing:** fit to window, width or height; zoom at the pointer by scroll or pinch; rotate by
+quarter turns or any angle, flip, or show the original, without touching the file; guides, loupe,
+clipping highlights and region selection (Shift + drag); animations with frame stepping, loop
+modes and frame export; multi-page TIFF; slideshow with fade; side-by-side comparison, blend and
+difference overlays; contact sheets; EXIF, IPTC and XMP metadata, color profile, histogram and a
+pixel inspector with hex, RGB, HSL and a color name; photo location on openstreetmap.org (after
+asking).
 
-### The `revelio` command
+**Color vision:** a tuned color correction for red-weak, green-weak and blue-weak vision, color
+names, and a highlight that keeps one color family.
 
-| Package | How the command gets on your PATH |
-|---|---|
-| `.deb`, `.rpm` | Installed as `/usr/bin/revelio`, with a manual page (`man revelio`) and bash, zsh and fish completions |
-| AppImage | **Help > Install Command Line Tool** links `~/.local/bin/revelio` to the AppImage |
-| macOS | **Revelio > Install Command Line Tool** links `/usr/local/bin/revelio` into the app, after asking for an administrator's password |
-| Windows | The installer adds Revelio to the PATH for the current user (you can change this on its PATH page). Open a new terminal afterwards |
+**Files:** rename, copy, move, trash, print, save a copy with or without metadata; batch rename,
+copy, move, trash, convert, resize and rotate, with progress and cancel; undo; resize for sharing,
+which removes all metadata including location; duplicate and similar-image finder that asks before
+removing anything.
 
-On macOS the link can also be made by hand:
+**Customization:** light and dark themes, accent color, changeable shortcuts and a command search;
+low-memory and power-saving modes; which formats appear; settings export and import; a portable
+mode (`--portable`, or a `revelio.portable` file next to the program).
 
-```bash
-sudo ln -sf /Applications/Revelio.app/Contents/Resources/revelio /usr/local/bin/revelio
-```
+</details>
 
-On Windows, typing `revelio` runs `revelio.com`, a small command that starts Revelio and waits
-for its help, messages and exit status, then returns once the window is open.
-
-### Unsigned builds
-
-Release packages, including the Linux ones, are not signed with a developer certificate.
-
-- **macOS:** after copying the app to Applications, run
-  `xattr -dr com.apple.quarantine /Applications/Revelio.app`
-- **Windows:** if SmartScreen warns, choose **More info**, then **Run anyway**.
-
-## Building from source
-
-**Requirements**
-
-- CMake 3.22 or newer and a C++17 compiler
-- Qt 6.4 or newer with Widgets, SVG, Network and PrintSupport (plus DBus on Linux)
-- Qt Image Formats for WebP, TIFF and TGA, and Qt Test for the test suite
-- Optional on Linux: libavif and libjxl (found through pkg-config) and OpenEXR
-- Optional: ccache and Ninja, used automatically when installed
-
-Build and launch:
-
-```bash
-./run.sh [file or folder]
-./run.sh --help
-```
-
-Run the tests:
-
-```bash
-ctest --test-dir build/Debug --output-on-failure
-```
-
-If Exiv2 is not installed, the first configure downloads a pinned release and builds it, which needs
-network access. Revelio takes its version from the latest git tag (`v1.2.3`); later commits build
-as `1.2.3-dev`.
-
-| CMake option | Effect |
-|---|---|
-| `-DBUILD_TESTING=OFF` | Skip the tests |
-| `-DREVELIO_WITH_AVIF=OFF`, `-DREVELIO_WITH_JXL=OFF`, `-DREVELIO_WITH_EXR=OFF` | Leave out the optional Linux decoders |
-| `-DREVELIO_WITH_EXIV2=OFF` | Build without Exiv2 metadata support |
-| `-DREVELIO_SYSTEM_EXIV2=OFF` | Always build the downloaded Exiv2, even when one is installed |
-| `-DREVELIO_VERSION=1.2.3` | Set the version when building without git |
-
-## Command line
+<details>
+<summary><b>Command line</b></summary>
 
 ```text
 revelio [options] [file | folder | web address | -]...
@@ -190,9 +244,7 @@ revelio [options] [file | folder | web address | -]...
 | `--list-formats` | List the file types this build can read |
 
 Options apply to this run only; saved preferences do not change. With **Open new files in the
-running window** turned on, files and options go to the window that is already open; an image
-from standard input always opens its own window. The options of earlier versions (`--fit`,
-`--slideshow-interval`, `--folder`) still work.
+running window** turned on, files and options go to the window that is already open.
 
 ```bash
 revelio -r -t 3 ~/Pictures                      # slideshow of a folder and its subfolders
@@ -200,30 +252,81 @@ revelio -z fit *.jpg                            # only these files, fitted to th
 curl -s https://example.com/a.png | revelio -   # an image from another program
 ```
 
-Standard input and web addresses accept every format above except camera RAW. Messages go to
-standard error, prefixed with `revelio:`. The exit status is 0 on success, 1 when nothing could
-be opened, and 2 for a mistake in the options.
+Messages go to standard error, prefixed with `revelio:`. The exit status is 0 on success, 1 when
+nothing could be opened, and 2 for a mistake in the options.
 
-## Privacy
+**Getting the `revelio` command:**
+
+| Package | How |
+|---|---|
+| `.deb`, `.rpm` | Installed as `/usr/bin/revelio`, with a manual page and bash, zsh and fish completions |
+| AppImage | **Help › Install Command Line Tool** links `~/.local/bin/revelio` to the AppImage |
+| macOS | **Revelio › Install Command Line Tool**, or `sudo ln -sf /Applications/Revelio.app/Contents/Resources/revelio /usr/local/bin/revelio` |
+| Windows | The installer adds Revelio to your PATH; open a new terminal afterwards |
+
+</details>
+
+<details>
+<summary><b>Color management and privacy</b></summary>
+
+Revelio converts images with an embedded color profile to sRGB for display and names the profile in
+the information panel. **Image › Apply Embedded Color Profiles** turns the conversion off to show
+an image as stored. Saved copies keep a profile, converted to sRGB. Revelio does not read the
+monitor's profile, and HDR and wide-gamut output are not supported.
 
 Revelio makes no network connections on its own. It contacts a server only when you open a web
-address, and asks first. Showing a photo's location hands the coordinates to your web browser, also
-after asking.
+address, and asks first. Showing a photo's location hands the coordinates to your web browser,
+also after asking.
 
-## Color management
+</details>
 
-Revelio converts images with an embedded ICC profile to sRGB for display and shows the profile name in
-the information panel. **View > Aids > Apply Embedded Color Profiles** turns the conversion off to
-show an image as stored. Saved copies keep a profile, converted to sRGB.
+<details>
+<summary><b>Building from source</b></summary>
 
-Revelio does not read the monitor's profile, and how the operating system maps sRGB output to a given
-screen depends on the platform. HDR and wide-gamut display output are not supported.
+**Requirements**
+
+- CMake 3.22 or newer and a C++17 compiler
+- Qt 6.4 or newer with Widgets, SVG, Network and PrintSupport (plus DBus on Linux)
+- Qt Image Formats for WebP, TIFF and TGA, and Qt Test for the test suite
+- Optional on Linux: libavif and libjxl (found through pkg-config) and OpenEXR
+- Optional: ccache and Ninja, used automatically when installed
+
+Build and launch:
+
+```bash
+./run.sh [file or folder]
+./run.sh --help
+```
+
+Run the tests:
+
+```bash
+ctest --test-dir build/Debug --output-on-failure
+```
+
+If Exiv2 is not installed, the first configure downloads a pinned release and builds it, which
+needs network access. Revelio takes its version from the latest git tag (`v1.2.3`); later commits
+build as `1.2.3-dev`.
+
+| CMake option | Effect |
+|---|---|
+| `-DBUILD_TESTING=OFF` | Skip the tests |
+| `-DREVELIO_WITH_AVIF=OFF`, `-DREVELIO_WITH_JXL=OFF`, `-DREVELIO_WITH_EXR=OFF` | Leave out the optional Linux decoders |
+| `-DREVELIO_WITH_EXIV2=OFF` | Build without Exiv2 metadata support |
+| `-DREVELIO_SYSTEM_EXIV2=OFF` | Always build the downloaded Exiv2, even when one is installed |
+| `-DREVELIO_VERSION=1.2.3` | Set the version when building without git |
+
+The Windows, macOS and AppImage releases bundle a recent Qt. The `.deb` and `.rpm` packages use the
+distribution's Qt, so the theme setting is unavailable where that Qt predates 6.8 (Ubuntu 24.04,
+for example).
+
+</details>
 
 ## License
 
 Copyright (C) 2026 Ashutosh Das
 
-This program is free software; you can redistribute it and/or modify it under the
-terms of the GNU General Public License as published by the Free Software
-Foundation; either version 2 of the License, or (at your option) any later version.
-It is distributed WITHOUT ANY WARRANTY. See [LICENSE](LICENSE).
+Revelio is free software; you can redistribute it and/or modify it under the terms of the GNU
+General Public License as published by the Free Software Foundation; either version 2 of the
+License, or (at your option) any later version. It is distributed WITHOUT ANY WARRANTY. See
+[LICENSE](LICENSE).
