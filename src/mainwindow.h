@@ -6,6 +6,7 @@
 #include "commandline.h"
 #include "imagefilter.h"
 #include "imageloader.h"
+#include "imagepipeline.h"
 #include "imageview.h"
 #include "playlist.h"
 
@@ -90,7 +91,8 @@ public:
     void fitForThisRun(); // fit to the window, leaving the saved view setting alone
     // How every image of this run is shown (zoomPercent > 0: that zoom), not saved.
     void setViewForThisRun(ImageView::Fit fit, double zoomPercent = 0.0);
-    void setPreload(bool preload) { m_preload = preload; }
+    void setPreload(bool preload) { m_pipeline.setPreload(preload); }
+    bool inSlideshow() const { return m_inSlideshow; }
     void enterFullScreen();
     // A set of images that is not a folder, for example favorites.
     // `current`: the file to show first, if it is among them.
@@ -134,6 +136,11 @@ protected:
 private:
     QAction *command(QMenu *menu, const QString &id, const QString &text,
                      const QList<QKeySequence> &shortcuts, std::function<void()> handler = {});
+    // The action with this id (its object name); it must exist.
+    QAction *action(const QString &id) const;
+    // The same for an id that may not exist in this build or on this platform, or that
+    // was stored by an older version.
+    QAction *findAction(const QString &id) const { return m_actions.value(id); }
     void createPanels();
     void createActions();
     struct TabState
@@ -215,16 +222,12 @@ private:
     void showCurrent();
     void showEmpty(const QString &message = QString());
     void imageLoaded(const LoadResult &result);
-    void preloadNeighbors();
     // Next, Previous, First, Last or Random, skipping unreadable files on the way.
     void step(void (Playlist::*move)());
-    QSize decodeBound() const;
     QString statusText() const;
     // Zoom, frame or selection changed: only the words that describe them. Everything
     // else follows a change of image (updateStatus).
     void updateViewStatus();
-    QSize sharperBound() const;
-    void loadSharper();
     void updateStatus();
     void updateHistogram();
     void releaseMemory();
@@ -264,7 +267,6 @@ private:
     QTreeWidget *m_metadata = nullptr;
     HistogramWidget *m_histogram = nullptr;
 
-    ImageLoader m_loader;
     // Separate threads, so that a long job of one kind does not hold up another.
     QThreadPool m_scanPool;   // folder scans and sorting
     QThreadPool m_decodePool; // full-resolution decodes
@@ -282,11 +284,9 @@ private:
     ScanOptions m_options;
     QString m_directory; // folder being browsed; empty for an explicit file list
     QString m_shownPath;
-    bool m_loadingFull = false; // a sharper decode of the shown image, at a larger bound or full size
+    ImagePipeline m_pipeline{m_view, &m_playlist, [this] { return m_shownPath; }};
     // The shown picture, until the Information panel has asked for its properties.
     std::optional<LoadResult> m_informationSource;
-    QTimer m_sharpenTimer;      // a resize comes in many steps: decode once it settles
-    bool m_preload = true;
     bool m_fitForThisRun = false; // until a fit mode is chosen by hand
     // A slideshow asked for before the images are known; it starts once they are.
     std::optional<std::chrono::milliseconds> m_slideshowWhenReady;
@@ -305,7 +305,8 @@ private:
     bool m_updatingList = false;
     ImageFilter m_imageFilter;
     int m_stepDirection = 0;        // direction of the last Next/Previous, for skipping
-    int m_travel = 1;               // the same, kept: preloading leans that way
+    bool m_inSlideshow = false;     // from startSlideshow() to stopSlideshow(), paused or not
+    bool m_pausedForPower = false;  // an animation paused while in the background
     int m_skipped = 0;
     QString m_selectAfterScan;
     QString m_previousPath;         // the image shown before this one
@@ -326,6 +327,7 @@ private:
     bool browsingFade() const;
 
     QList<QAction *> m_commands; // configurable shortcuts
+    QHash<QString, QAction *> m_actions; // every named action, by its id (createActions)
     QList<QAction *> m_sortActions;
     QAction *m_recursiveAction = nullptr;
     QAction *m_descendingAction = nullptr;

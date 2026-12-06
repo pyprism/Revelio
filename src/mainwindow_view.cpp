@@ -4,6 +4,7 @@
 // Viewing aids: tilt, guides, loupe, clipping, selection, animation frames.
 
 #include "mainwindow.h"
+#include "settings.h"
 
 #include "contactsheet.h"
 #include "dialogs.h"
@@ -18,7 +19,6 @@
 #include <QInputDialog>
 #include <QMenu>
 #include <QMessageBox>
-#include <QSettings>
 #include <QStatusBar>
 
 #include <memory>
@@ -40,7 +40,7 @@ void MainWindow::createViewExtras(QMenu *view, QMenu *animation)
         {tr("Repeat Forever"), Animator::Loop::Forever},
         {tr("Play Once, Return to First Frame"), Animator::Loop::Once},
         {tr("Play Once, Stay on Last Frame"), Animator::Loop::StopAtEnd}};
-    const int savedLoop = QSettings().value("animation/loop", 0).toInt();
+    const int savedLoop = Settings::animationLoop.value();
     for (int i = 0; i < 3; ++i) {
         QAction *action = loopMenu->addAction(modes[i].first);
         action->setObjectName(QStringLiteral("loop%1").arg(i));
@@ -48,7 +48,7 @@ void MainWindow::createViewExtras(QMenu *view, QMenu *animation)
         action->setChecked(i == savedLoop);
         loops->addAction(action);
         connect(action, &QAction::triggered, this, [this, i, loop = modes[i].second] {
-            QSettings().setValue("animation/loop", i);
+            Settings::animationLoop.set(i);
             m_view->setLoopMode(loop);
         });
     }
@@ -101,11 +101,11 @@ void MainWindow::createViewExtras(QMenu *view, QMenu *animation)
             [this] { m_view->clearSelection(); });
     auto *managed = command(aids, "colorManagement", tr("Apply Embedded Color &Profiles"), {});
     managed->setCheckable(true);
-    managed->setChecked(QSettings().value("color/managed", true).toBool());
+    managed->setChecked(Settings::colorManaged.value());
     connect(managed, &QAction::toggled, this, [this](bool on) {
-        QSettings().setValue("color/managed", on);
+        Settings::colorManaged.set(on);
         ImageLoader::setColorManagement(on);
-        m_loader.clearCache();
+        m_pipeline.clearCache();
         if (!m_shownPath.isEmpty())
             showCurrent();
     });

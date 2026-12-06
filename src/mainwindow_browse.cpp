@@ -5,6 +5,7 @@
 // image format list, memory modes.
 
 #include "mainwindow.h"
+#include "settings.h"
 
 #include "dialogs.h"
 #include "extraformats.h"
@@ -24,7 +25,6 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QProcess>
-#include <QSettings>
 #include <QStatusBar>
 
 #include <algorithm>
@@ -74,11 +74,11 @@ void MainWindow::createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu
     auto *gridAction = new QAction(tr("File List as &Thumbnails"), this);
     gridAction->setObjectName(QStringLiteral("fileListGrid"));
     gridAction->setCheckable(true);
-    gridAction->setChecked(QSettings().value("ui/fileListGrid", false).toBool());
+    gridAction->setChecked(Settings::fileListGrid.value());
     gridAction->setShortcut(K(Qt::SHIFT | Qt::Key_B));
     gridAction->setProperty("defaults", QVariant::fromValue(QList<K>{K(Qt::SHIFT | Qt::Key_B)}));
     connect(gridAction, &QAction::toggled, this, [this](bool on) {
-        QSettings().setValue("ui/fileListGrid", on);
+        Settings::fileListGrid.set(on);
         setFileListGrid(on);
         if (on && !m_fileListDock->isVisible())
             m_fileListDock->show();
@@ -92,7 +92,7 @@ void MainWindow::createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu
             [this] { editFilter(); });
     command(go, "clearFilters", tr("&Clear All Filters"), {}, [this] {
         m_playlist.setFilter(QString());
-        QSettings().remove("browse/filter");
+        Settings::filter.reset();
         if (!m_imageFilter.isEmpty()) {
             m_imageFilter = ImageFilter();
             rescan();
@@ -116,7 +116,7 @@ void MainWindow::createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu
             [this] { editExternally(); });
 
     // The saved name filter comes back with the next run.
-    const QString saved = QSettings().value("browse/filter").toString();
+    const QString saved = Settings::filter.value();
     if (!saved.isEmpty())
         m_playlist.setFilter(saved);
 
@@ -128,10 +128,10 @@ void MainWindow::createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu
             releaseMemory();
             if (m_powerSaving && m_view->isAnimated() && !m_view->isAnimationPaused()) {
                 m_view->togglePause();
-                m_view->setProperty("pausedForPower", true);
+                m_pausedForPower = true;
             }
-        } else if (m_view->property("pausedForPower").toBool()) {
-            m_view->setProperty("pausedForPower", false);
+        } else if (m_pausedForPower) {
+            m_pausedForPower = false;
             if (m_view->isAnimated() && m_view->isAnimationPaused())
                 m_view->togglePause();
         }
@@ -140,18 +140,17 @@ void MainWindow::createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu
 
 void MainWindow::applyMemoryMode()
 {
-    const QSettings settings;
-    m_lowMemory = settings.value("memory/low", false).toBool();
-    m_powerSaving = settings.value("memory/power", false).toBool();
-    int limit = settings.value("cache/images", 192).toInt();
+    m_lowMemory = Settings::lowMemory.value();
+    m_powerSaving = Settings::powerSaving.value();
+    int limit = Settings::cacheImages.value();
     // Never let the cache take more than an eighth of the installed memory.
     if (const qint64 installed = SettingsIO::physicalMemory(); installed > 0)
         limit = int(qMin<qint64>(limit, installed / (8 * 1024 * 1024)));
     if (m_lowMemory)
         limit = qMin(limit, 48);
-    m_loader.setCacheLimit(limit);
-    m_preload = settings.value("cache/preload", true).toBool() && !m_lowMemory && !m_powerSaving;
-    m_view->setAnimatedZoom(settings.value("view/animatedZoom", false).toBool() && !m_powerSaving);
+    m_pipeline.setCacheLimit(limit);
+    m_pipeline.setPreload(Settings::preload.value() && !m_lowMemory && !m_powerSaving);
+    m_view->setAnimatedZoom(Settings::animatedZoom.value() && !m_powerSaving);
 }
 
 // ---------------------------------------------------------------- file list
@@ -254,11 +253,10 @@ void MainWindow::addFavorite(const QString &path)
 {
     if (path.isEmpty())
         return;
-    QSettings settings;
-    QStringList items = settings.value("favorites/items").toStringList();
+    QStringList items = Settings::favorites.value();
     if (!items.contains(path))
         items << path;
-    settings.setValue("favorites/items", items);
+    Settings::favorites.set(items);
     notify(tr("Added to favorites."), 3000);
 }
 
@@ -266,8 +264,7 @@ void MainWindow::fillFavoritesMenu()
 {
     QMenu *menu = m_favoritesMenu;
     menu->clear();
-    QSettings settings;
-    const QStringList items = settings.value("favorites/items").toStringList();
+    const QStringList items = Settings::favorites.value();
 
     QAction *addImage = menu->addAction(tr("Add This &Image"));
     addImage->setEnabled(!m_shownPath.isEmpty());
@@ -302,10 +299,9 @@ void MainWindow::fillFavoritesMenu()
                                                 ? item : QFileInfo(item).fileName());
         action->setToolTip(QDir::toNativeSeparators(item));
         connect(action, &QAction::triggered, this, [item] {
-            QSettings store;
-            QStringList list = store.value("favorites/items").toStringList();
+            QStringList list = Settings::favorites.value();
             list.removeAll(item);
-            store.setValue("favorites/items", list);
+            Settings::favorites.set(list);
         });
     }
 }
@@ -387,7 +383,7 @@ void MainWindow::showFormats()
     QStringList names;
     for (const QByteArray &format : off)
         names << QString::fromLatin1(format);
-    QSettings().setValue("formats/disabled", names);
+    Settings::disabledFormats.set(names);
     rescan();
 }
 
@@ -395,13 +391,12 @@ void MainWindow::editExternally()
 {
     if (m_shownPath.isEmpty())
         return;
-    QSettings settings;
-    QString program = settings.value("external/editor").toString();
+    QString program = Settings::editor.value();
     if (program.isEmpty()) {
         program = QFileDialog::getOpenFileName(this, tr("Choose an Editor"));
         if (program.isEmpty())
             return;
-        settings.setValue("external/editor", program);
+        Settings::editor.set(program);
     }
     if (!QProcess::startDetached(program, {m_shownPath}))
         QMessageBox::warning(this, tr("External Editor"),

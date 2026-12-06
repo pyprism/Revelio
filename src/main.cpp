@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Ashutosh Das
 
 #include "commandline.h"
+#include "settings.h"
 #include "extraformats.h"
 #include "mainwindow.h"
 #include "metadata.h"
@@ -22,7 +23,6 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QMessageBox>
-#include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThread>
@@ -413,7 +413,6 @@ int main(int argc, char *argv[])
             return code;
     }
 
-    const QSettings settings;
     if (request.gather && !request.paths.isEmpty()) {
         const std::optional<QStringList> gathered = gather(request.paths);
         if (!gathered)
@@ -421,10 +420,10 @@ int main(int argc, char *argv[])
         request.paths = *gathered;
         // Explorer's order is no order: the saved one is used.
         if (request.paths.size() > 1)
-            Playlist::sort(request.paths, SortKey(qBound(0, settings.value("sort/key").toInt(), 6)),
-                           settings.value("sort/descending").toBool());
+            Playlist::sort(request.paths, SortKey(qBound(0, Settings::sortKey.value(), 6)),
+                           Settings::sortDescending.value());
     }
-    const bool single = settings.value("session/singleInstance", false).toBool() && !request.newWindow;
+    const bool single = Settings::singleInstance.value() && !request.newWindow;
     // An image from standard input lives only as long as this process, so it is never
     // handed over; and this process then stays out of the running one's way.
     const bool handOverAllowed = single && request.standardInputFile.isEmpty();
@@ -443,10 +442,10 @@ int main(int argc, char *argv[])
 
     const bool asked = !request.paths.isEmpty() || !request.urls.isEmpty() || !request.standardInputFile.isEmpty();
     bool restored = false;
-    if (!asked && settings.value("session/restoreTabs", false).toBool())
+    if (!asked && Settings::restoreTabs.value())
         restored = window.restoreSession();
-    if (!asked && !restored && settings.value("session/reopen", false).toBool()) {
-        const QString last = settings.value("session/last").toString();
+    if (!asked && !restored && Settings::reopen.value()) {
+        const QString last = Settings::lastImage.value();
         if (QFileInfo::exists(last))
             request.paths << last;
     }

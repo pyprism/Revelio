@@ -438,7 +438,7 @@ private slots:
         request.slideshow = true;
         request.intervalMs = 300;
         window.openRequest(request);
-        QTRY_VERIFY(view(window)->property("slideshow").toBool());
+        QTRY_VERIFY(window.inSlideshow());
         QTRY_COMPARE_WITH_TIMEOUT(window.windowTitle(), QStringLiteral("b.png - Revelio"), 3000);
         window.stopSlideshow();
         window.close();

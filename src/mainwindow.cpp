@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Ashutosh Das
 
 #include "mainwindow.h"
+#include "settings.h"
 
 #include "clitool.h"
 #include "dialogs.h"
@@ -138,12 +139,11 @@ MainWindow::MainWindow(QWidget *parent)
     for (QThreadPool *pool : {&m_scanPool, &m_decodePool, &m_toolPool, &m_filePool})
         pool->setMaxThreadCount(1);
 
-    const QSettings settings;
-    m_options.key = SortKey(qBound(0, settings.value("sort/key", 0).toInt(), 6));
-    m_options.descending = settings.value("sort/descending", false).toBool();
-    m_options.recursive = settings.value("browse/recursive", false).toBool();
-    m_options.hidden = settings.value("browse/hidden", false).toBool();
-    m_playlist.setWraps(settings.value("browse/wrap", true).toBool());
+    m_options.key = SortKey(qBound(0, Settings::sortKey.value(), 6));
+    m_options.descending = Settings::sortDescending.value();
+    m_options.recursive = Settings::recursive.value();
+    m_options.hidden = Settings::hidden.value();
+    m_playlist.setWraps(Settings::wrap.value());
 
     createPanels();
     createActions();
@@ -152,15 +152,20 @@ MainWindow::MainWindow(QWidget *parent)
     m_metadata->setAccessibleName(tr("Image properties"));
     applySettings();
     {
-        const int fit = qBound(0, settings.value("view/fit", int(ImageView::Fit::Window)).toInt(), 3);
-        m_view->setDefaultView(ImageView::Fit(fit), settings.value("view/zoom", 0.0).toDouble());
+        const int fit = qBound(0, Settings::fit.value(), 3);
+        m_view->setDefaultView(ImageView::Fit(fit), Settings::zoom.value());
     }
     resize(900, 600);
-    restoreGeometry(settings.value("window/geometry").toByteArray());
-    restoreState(settings.value("window/state").toByteArray());
+    restoreGeometry(Settings::geometry.value());
+    restoreState(Settings::windowState.value());
 
-    connect(&m_loader, &ImageLoader::loaded, this, &MainWindow::imageLoaded);
-    connect(&m_loader, &ImageLoader::metadataLoaded, this,
+    connect(&m_pipeline, &ImagePipeline::shown, this, &MainWindow::imageLoaded);
+    connect(&m_pipeline, &ImagePipeline::sharpened, this, [this] {
+        if (m_busy)
+            m_busy->stop();
+        updateHistogram();
+    });
+    connect(&m_pipeline, &ImagePipeline::metadataLoaded, this,
             [this](const QString &path, const MetadataRows &rows) {
                 if (path == m_shownPath)
                     fillInformation(rows);
@@ -172,19 +177,6 @@ MainWindow::MainWindow(QWidget *parent)
         updateHistogram();
     });
     connect(m_view, &ImageView::doubleClicked, this, &MainWindow::toggleFullScreen);
-    m_sharpenTimer.setSingleShot(true);
-    m_sharpenTimer.setInterval(150);
-    connect(&m_sharpenTimer, &QTimer::timeout, this, &MainWindow::loadSharper);
-    connect(m_view, &ImageView::fullResolutionNeeded, this, [this] {
-        if (sharperBound().isEmpty())
-            loadSharper(); // zooming in: the full image, at once
-        else
-            m_sharpenTimer.start();
-    });
-    connect(m_view, &ImageView::zoomChanged, this, [this] {
-        if (m_sharpenTimer.isActive())
-            m_sharpenTimer.start(); // still resizing: wait until it stops
-    });
     connect(m_view, &ImageView::pixelHovered, this, [this](const QPoint &at, const QColor &color) {
         // Off the image the last pixel stays, so it can still be read and copied.
         if (color.isValid())
@@ -209,6 +201,14 @@ MainWindow::MainWindow(QWidget *parent)
         openRequest(request);
     });
     qApp->installEventFilter(this); // macOS "Open With"
+#ifndef QT_NO_DEBUG
+    // Every named action is in the registry, or lookups by id would miss it.
+    for (const QAction *action : findChildren<QAction *>()) {
+        if (!action->objectName().isEmpty() && !action->objectName().startsWith(QLatin1String("_q_"))
+            && m_actions.value(action->objectName()) != action)
+            qWarning("unregistered action %s", qPrintable(action->objectName()));
+    }
+#endif
 }
 
 MainWindow::~MainWindow()
@@ -287,6 +287,13 @@ void MainWindow::createPanels()
 
 }
 
+QAction *MainWindow::action(const QString &id) const
+{
+    QAction *found = m_actions.value(id);
+    Q_ASSERT_X(found, "MainWindow::action", qPrintable(id));
+    return found;
+}
+
 QAction *MainWindow::command(QMenu *menu, const QString &id, const QString &text,
                              const QList<QKeySequence> &shortcuts, std::function<void()> handler)
 {
@@ -329,7 +336,7 @@ void MainWindow::createActions()
     });
     file->addSeparator();
     command(file, "reload", tr("Re&load"), {K(Qt::CTRL | Qt::Key_R)}, [this] {
-        m_loader.clearCache();
+        m_pipeline.clearCache();
         rescan();
         showCurrent();
     });
@@ -486,7 +493,7 @@ void MainWindow::createActions()
             m_view->togglePause();
         else if (m_slideshow.isActive())
             m_slideshow.stop();
-        else if (!m_view->property("slideshow").isNull() && m_view->property("slideshow").toBool())
+        else if (m_inSlideshow)
             m_slideshow.start();
     });
     command(animation, "nextFrame", tr("Next &Frame"), {K(Qt::Key_Period)},
@@ -502,8 +509,7 @@ void MainWindow::createActions()
         const int next = m_view->page() + delta;
         if (!canActOnShownImage() || next < 0 || next >= m_view->pageCount())
             return;
-        m_loadingFull = false;
-        m_loader.load(m_shownPath, decodeBound(), next);
+        m_pipeline.showPage(next);
     };
     command(animation, "nextPage", tr("Next Pa&ge"), {K(Qt::CTRL | Qt::Key_PageDown)},
             [page] { page(1); });
@@ -531,7 +537,7 @@ void MainWindow::createActions()
     command(view, "fullScreen", tr("F&ull Screen"), {K(Qt::Key_F11), K(K::FullScreen)},
             [this] { toggleFullScreen(); });
     command(view, "slideshow", tr("&Slideshow"), {K(Qt::Key_F5)}, [this] {
-        if (m_view->property("slideshow").toBool())
+        if (m_inSlideshow)
             stopSlideshow();
         else
             startSlideshow();
@@ -550,17 +556,17 @@ void MainWindow::createActions()
     // How much of the interface shows, and moving between its parts.
     auto *pin = command(view, "pinControls", tr("Always Show &Controls"), {});
     pin->setCheckable(true);
-    pin->setChecked(QSettings().value("ui/pinControls", false).toBool());
+    pin->setChecked(Settings::pinControls.value());
     connect(pin, &QAction::toggled, this, [this](bool on) {
-        QSettings().setValue("ui/pinControls", on);
+        Settings::pinControls.set(on);
         if (m_controls)
             m_controls->setPinned(on);
     });
     auto *infoLine = command(view, "infoLine", tr("Show Info &Line"), {});
     infoLine->setCheckable(true);
-    infoLine->setChecked(QSettings().value("ui/infoLine", true).toBool());
+    infoLine->setChecked(Settings::infoLine.value());
     connect(infoLine, &QAction::toggled, this, [this](bool on) {
-        QSettings().setValue("ui/infoLine", on);
+        Settings::infoLine.set(on);
         statusBar()->setVisible(on && !isFullScreen());
         updateChrome();
     });
@@ -599,7 +605,7 @@ void MainWindow::createActions()
     m_recursiveAction->setObjectName(QStringLiteral("recursive"));
     toggle(view, tr("Show &Hidden Files"), m_options.hidden, [this](bool on) {
         m_options.hidden = on;
-        QSettings().setValue("browse/hidden", on);
+        Settings::hidden.set(on);
         rescan();
     })->setObjectName(QStringLiteral("hiddenFiles"));
 
@@ -632,7 +638,7 @@ void MainWindow::createActions()
         if (!ok)
             return;
         m_playlist.setFilter(text);
-        QSettings().setValue("browse/filter", text);
+        Settings::filter.set(text);
         showCurrent();
     });
     command(go, "parent", tr("Pare&nt Folder"), {K(Qt::ALT | Qt::Key_Up)}, [this] {
@@ -641,10 +647,10 @@ void MainWindow::createActions()
             open({dir.absolutePath()});
     });
     go->addSeparator();
-    toggle(go, tr("&Wrap Around at Ends"), QSettings().value("browse/wrap", true).toBool(),
+    toggle(go, tr("&Wrap Around at Ends"), Settings::wrap.value(),
            [this](bool on) {
                m_playlist.setWraps(on);
-               QSettings().setValue("browse/wrap", on);
+               Settings::wrap.set(on);
            })->setObjectName(QStringLiteral("wrap"));
     m_shuffle = toggle(go, tr("Shu&ffle Slideshow"), false, [](bool) {});
     m_shuffle->setObjectName(QStringLiteral("shuffle"));
@@ -681,6 +687,16 @@ void MainWindow::createActions()
     command(help, "about", tr("&About Revelio"), {}, [this] { about(); })
         ->setMenuRole(QAction::AboutRole);
 
+    const QList<QAction *> named = findChildren<QAction *>();
+    for (QAction *action : named) {
+        // Qt names some actions of its own, such as the clear button of a line edit.
+        if (action->objectName().isEmpty() || action->objectName().startsWith(QLatin1String("_q_")))
+            continue;
+        Q_ASSERT_X(!m_actions.contains(action->objectName()), "createActions",
+                   qPrintable(action->objectName())); // one action per id
+        m_actions.insert(action->objectName(), action);
+    }
+
     // The floating controls (createChrome) replace the toolbar of earlier versions.
     Q_UNUSED(openAction)
     Q_UNUSED(previous)
@@ -694,23 +710,22 @@ void MainWindow::createActions()
 void MainWindow::applySettings()
 {
     const QSettings settings;
-    m_view->setBackground(ImageView::Background(settings.value("view/background", 0).toInt()),
-                          QColor(settings.value("view/backgroundColor").toString()));
-    m_view->setScrollPans(settings.value("view/scrollPans", false).toBool());
-    const bool managed = settings.value("color/managed", true).toBool();
+    m_view->setBackground(ImageView::Background(Settings::background.value()),
+                          QColor(Settings::backgroundColor.value()));
+    m_view->setScrollPans(Settings::scrollPans.value());
+    const bool managed = Settings::colorManaged.value();
     if (managed != ImageLoader::colorManagement()) {
         ImageLoader::setColorManagement(managed);
-        m_loader.clearCache();
+        m_pipeline.clearCache();
     }
-    if (QAction *action = findChild<QAction *>("colorManagement"))
-        action->setChecked(managed);
+    action("colorManagement")->setChecked(managed);
     applyMemoryMode();
     Overlay::setAnimated(!m_powerSaving);
-    if (!m_view->property("slideshow").toBool())
+    if (!m_inSlideshow)
         m_view->setTransitions(browsingFade(), 120);
-    m_view->setScrollBars(settings.value("view/scrollBars", false).toBool());
-    m_view->setBorder(settings.value("view/border", 0).toInt());
-    const QColor accent(settings.value("view/accent").toString());
+    m_view->setScrollBars(Settings::scrollBars.value());
+    m_view->setBorder(Settings::border.value());
+    const QColor accent(Settings::accent.value());
     QPalette palette = QGuiApplication::palette();
     if (accent.isValid()) {
         palette.setColor(QPalette::Highlight, accent);
@@ -722,12 +737,12 @@ void MainWindow::applySettings()
     }
     qApp->setProperty("accentApplied", accent.isValid());
     QSet<QByteArray> off;
-    const QStringList disabled = settings.value("formats/disabled").toStringList();
+    const QStringList disabled = Settings::disabledFormats.value();
     for (const QString &name : disabled)
         off.insert(name.toLatin1());
     Playlist::setDisabledFormats(off);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-    const int theme = settings.value("view/theme", 0).toInt();
+    const int theme = Settings::theme.value();
     QGuiApplication::styleHints()->setColorScheme(theme == 1   ? Qt::ColorScheme::Light
                                                   : theme == 2 ? Qt::ColorScheme::Dark
                                                                : Qt::ColorScheme::Unknown);
@@ -832,7 +847,7 @@ void MainWindow::scan(const QString &directory, const QString &current)
                 showCurrent();
             else {
                 updateStatus();
-                preloadNeighbors(); // the image came first, before its neighbors were known
+                m_pipeline.preloadNeighbors(); // the image came first, before its neighbors were known
             }
             startSlideshowWhenReady();
         }, Qt::QueuedConnection);
@@ -848,9 +863,8 @@ void MainWindow::rescan()
 void MainWindow::resort(bool remember)
 {
     if (remember) {
-        QSettings settings;
-        settings.setValue("sort/key", int(m_options.key));
-        settings.setValue("sort/descending", m_options.descending);
+        Settings::sortKey.set(int(m_options.key));
+        Settings::sortDescending.set(m_options.descending);
     }
     // A scan under way would deliver the old order: start it again instead.
     if (m_scanPending) {
@@ -879,7 +893,7 @@ void MainWindow::resort(bool remember)
             if (kept.size() == present.size()) {
                 m_playlist.set(kept, m_playlist.current());
                 updateStatus();
-                preloadNeighbors(); // new order, new neighbors
+                m_pipeline.preloadNeighbors(); // new order, new neighbors
             } else {
                 resort(false);
             }
@@ -914,7 +928,7 @@ void MainWindow::setRecursive(bool recursive, bool remember)
         m_recursiveAction->setChecked(recursive);
     }
     if (remember)
-        QSettings().setValue("browse/recursive", recursive);
+        Settings::recursive.set(recursive);
     if (!recursive)
         watch(m_directory);
     rescan();
@@ -956,50 +970,7 @@ void MainWindow::cancelPendingWork()
     ++m_scanGeneration;
     ++m_sortGeneration;
     m_scanPending = false;
-    m_loader.cancel();
-}
-
-QSize MainWindow::decodeBound() const
-{
-    // The view in device pixels, rounded up so that a small resize keeps the same bound.
-    // A larger window decodes the shown image again (loadSharper); a smaller one is
-    // served by the decodes made for the larger one.
-    constexpr int kStep = 128;
-    const QSize floor(1280, 800); // small windows share one bound
-    const QSize size = (QSizeF(m_view->size()) * m_view->devicePixelRatioF()).toSize();
-    const auto side = [](int value, int least) {
-        return value <= least ? least : (value + kStep - 1) / kStep * kStep;
-    };
-    return QSize(side(size.width(), floor.width()), side(size.height(), floor.height()));
-}
-
-// The bound that would show the image sharply as it is zoomed now, or an empty size if
-// only the full image will do.
-QSize MainWindow::sharperBound() const
-{
-    const QSize bound = decodeBound();
-    const QSize full = m_view->imageSize();
-    if (full.isEmpty())
-        return {};
-    const double scale = qMin(1.0, qMin(double(bound.width()) / full.width(),
-                                        double(bound.height()) / full.height()));
-    const bool enough = m_view->zoom() <= scale * 1.001;
-    const bool sharper = scale * full.width() > m_view->image().width() * 1.05;
-    return enough && sharper ? bound : QSize();
-}
-
-void MainWindow::loadSharper()
-{
-    m_sharpenTimer.stop();
-    const QImage &shown = m_view->image();
-    if (m_shownPath.isEmpty() || m_view->path() != m_shownPath || shown.isNull())
-        return; // another image
-    if (m_view->zoom() * m_view->imageSize().width() <= shown.width() * 1.05) {
-        m_view->rearmFullResolution(); // sharp enough after all, for now
-        return;
-    }
-    m_loadingFull = true;
-    m_loader.load(m_shownPath, sharperBound(), m_view->page());
+    m_pipeline.cancel();
 }
 
 void MainWindow::showCurrent()
@@ -1012,20 +983,18 @@ void MainWindow::showCurrent()
     if (path != m_shownPath && !m_shownPath.isEmpty())
         m_previousPath = m_shownPath;
     m_shownPath = path;
-    m_loadingFull = false;
-    m_sharpenTimer.stop();
     m_informationSource.reset();
     watchShownFile();
     // Free the previous image first, unless its view settings are to be kept, or it is to
     // fade into the next one (then a slow load shows it with the busy line).
-    if (!m_view->property("slideshow").toBool() && !findChild<QAction *>("lockView")->isChecked()
+    if (!m_inSlideshow && !action("lockView")->isChecked()
         && !(m_view->transitions() && m_view->hasImage()))
         m_view->clear(QString()); // a slow load shows the busy line, a quick one nothing
     m_metadata->clear();
     setWindowTitle(QStringLiteral("%1 - Revelio").arg(QFileInfo(path).fileName()));
     updateStatus();
     updateTabTitle();
-    m_loader.load(path, decodeBound());
+    m_pipeline.show(path);
     if (m_busy)
         m_busy->start();
 }
@@ -1035,7 +1004,7 @@ void MainWindow::showEmpty(const QString &message)
     if (m_busy)
         m_busy->stop();
     stopSlideshow();
-    m_loader.cancel();
+    m_pipeline.cancel();
     m_shownPath.clear();
     m_informationSource.reset();
     watchShownFile();
@@ -1054,13 +1023,6 @@ void MainWindow::imageLoaded(const LoadResult &result)
         return;
     if (m_busy)
         m_busy->stop();
-    if (m_loadingFull) {
-        m_loadingFull = false;
-        m_view->replacePixels(result.image);
-        updateHistogram();
-        preloadNeighbors(); // the load dropped the queued preloads
-        return;
-    }
     if (!result.error.isEmpty())
         m_lastDecodeError = QDir::toNativeSeparators(result.path) + QStringLiteral(": ") + result.error;
     if (!result.error.isEmpty() && m_stepDirection != 0 && m_playlist.count() > 1
@@ -1076,7 +1038,7 @@ void MainWindow::imageLoaded(const LoadResult &result)
     }
     m_stepDirection = 0;
     m_view->setImage(result);
-    if (m_view->property("slideshow").toBool() && QSettings().value("slideshow/name").toBool())
+    if (m_inSlideshow && Settings::slideshowName.value())
         m_view->setOverlay(QFileInfo(result.path).fileName());
     m_informationSource = result;
     loadInformation();
@@ -1084,7 +1046,7 @@ void MainWindow::imageLoaded(const LoadResult &result)
         showPixel(QPoint(), QColor(), QString()); // another image: the old pixel means nothing
     updateStatus();
     updateHistogram();
-    preloadNeighbors();
+    m_pipeline.preloadNeighbors();
 }
 
 // Reads the shown picture's properties once the Information panel is open to show them.
@@ -1092,26 +1054,8 @@ void MainWindow::loadInformation()
 {
     if (!m_informationSource || !m_metadataDock->isVisible())
         return;
-    m_loader.loadMetadata(*m_informationSource);
+    m_pipeline.loadMetadata(*m_informationSource);
     m_informationSource.reset();
-}
-
-void MainWindow::preloadNeighbors()
-{
-    if (!m_preload)
-        return;
-    // In the order they are decoded: the next one, the one after it in the direction of
-    // travel when the cache holds that many pictures this size, and the one behind.
-    const QSize bound = decodeBound();
-    const qint64 bytes = qint64(bound.width()) * bound.height() * 4;
-    const bool twoAhead = bytes * 5 <= m_loader.cacheLimit();
-    QStringList neighbors;
-    for (const int delta : {m_travel, twoAhead ? 2 * m_travel : 0, -m_travel}) {
-        const QString path = delta != 0 ? m_playlist.peek(delta) : QString();
-        if (!path.isEmpty() && path != m_shownPath && !neighbors.contains(path))
-            neighbors << path;
-    }
-    m_loader.preload(neighbors, bound);
 }
 
 void MainWindow::updateStatus()
@@ -1181,7 +1125,7 @@ void MainWindow::updateHistogram()
 
 void MainWindow::releaseMemory()
 {
-    m_loader.clearCache();
+    m_pipeline.clearCache();
     QPixmapCache::clear();
     // Freed memory often stays with the process unless the allocator is asked.
     trimHeap();
@@ -1201,40 +1145,37 @@ void MainWindow::openFileDialog()
             patterns << pattern;
     }
 
-    QSettings settings;
     const QStringList files = QFileDialog::getOpenFileNames(
-        this, tr("Open Image"), settings.value("lastFolder", QDir::homePath()).toString(),
+        this, tr("Open Image"), Settings::lastFolder.value(QDir::homePath()),
         tr("Images (%1);;All files (*)").arg(patterns.join(' ')));
     if (files.isEmpty())
         return;
-    settings.setValue("lastFolder", QFileInfo(files.first()).absolutePath());
+    Settings::lastFolder.set(QFileInfo(files.first()).absolutePath());
     open(files);
 }
 
 void MainWindow::openFolderDialog()
 {
-    QSettings settings;
     const QString folder = QFileDialog::getExistingDirectory(
-        this, tr("Open Folder"), settings.value("lastFolder", QDir::homePath()).toString());
+        this, tr("Open Folder"), Settings::lastFolder.value(QDir::homePath()));
     if (folder.isEmpty())
         return;
-    settings.setValue("lastFolder", folder);
+    Settings::lastFolder.set(folder);
     open({folder});
 }
 
 void MainWindow::addRecent(const QString &path)
 {
-    QSettings settings;
-    QStringList recent = settings.value("recent").toStringList();
+    QStringList recent = Settings::recent.value();
     recent.removeAll(path);
     recent.prepend(path);
-    settings.setValue("recent", recent.mid(0, kMaximumRecent));
+    Settings::recent.set(recent.mid(0, kMaximumRecent));
 }
 
 void MainWindow::fillRecentMenu(QMenu *menu)
 {
     menu->clear();
-    const QStringList recent = QSettings().value("recent").toStringList();
+    const QStringList recent = Settings::recent.value();
     for (const QString &path : recent) {
         QAction *action = menu->addAction(QDir::toNativeSeparators(path));
         action->setEnabled(QFileInfo::exists(path));
@@ -1242,7 +1183,7 @@ void MainWindow::fillRecentMenu(QMenu *menu)
     }
     menu->addSeparator();
     connect(menu->addAction(tr("Clear List")), &QAction::triggered, this,
-            [] { QSettings().remove("recent"); });
+            [] { Settings::recent.reset(); });
 }
 
 // Decodes at full resolution off the GUI thread, then applies the view's
@@ -1284,7 +1225,7 @@ std::function<void()> MainWindow::holdStill()
     m_slideshow.stop();
     m_rescanTimer.stop();
     return [this, slideshow, rescanDue] {
-        if (slideshow && m_view->property("slideshow").toBool())
+        if (slideshow && m_inSlideshow)
             m_slideshow.start();
         if (rescanDue)
             m_rescanTimer.start();
@@ -1366,15 +1307,14 @@ void MainWindow::copyOrMove(bool move)
     if (path.isEmpty() || m_fileBusy)
         return;
     const auto resume = holdStill();
-    QSettings settings;
     const QString folder = QFileDialog::getExistingDirectory(
         this, move ? tr("Move to Folder") : tr("Copy to Folder"),
-        settings.value("lastTarget", QFileInfo(path).absolutePath()).toString());
+        Settings::lastTarget.value(QFileInfo(path).absolutePath()));
     if (folder.isEmpty()) {
         resume();
         return;
     }
-    settings.setValue("lastTarget", folder);
+    Settings::lastTarget.set(folder);
     if (move)
         m_view->releaseFile();
     auto created = std::make_shared<QString>();
@@ -1417,7 +1357,7 @@ void MainWindow::removeFile(bool permanently)
     if (path.isEmpty() || m_fileBusy)
         return;
     const auto resume = holdStill();
-    const bool confirm = permanently || QSettings().value("confirm/trash", false).toBool();
+    const bool confirm = permanently || Settings::confirmTrash.value();
     if (confirm
         && QMessageBox::question(this, tr("Revelio"),
                (permanently ? tr("Permanently delete this file? This cannot be undone.\n%1")
@@ -1555,25 +1495,24 @@ void MainWindow::saveCopy()
 void MainWindow::print()
 {
     // How the picture fills the paper.
-    QSettings settings;
     const QStringList kinds{tr("Fit to page"), tr("Fill the page (crops the edges)"),
                             tr("Custom size (percent of actual size)")};
     bool ok = false;
     const QString kind = QInputDialog::getItem(this, tr("Print"), tr("Scaling:"), kinds,
-                                               qBound(0, settings.value("print/scale", 0).toInt(), 2),
+                                               qBound(0, Settings::printScale.value(), 2),
                                                false, &ok);
     if (!ok)
         return;
     const int scale = qMax(0, int(kinds.indexOf(kind)));
-    int percent = settings.value("print/percent", 100).toInt();
+    int percent = Settings::printPercent.value();
     if (scale == 2) {
         percent = QInputDialog::getInt(this, tr("Print"), tr("Percent of actual size:"), percent, 1,
                                        1000, 5, &ok);
         if (!ok)
             return;
     }
-    settings.setValue("print/scale", scale);
-    settings.setValue("print/percent", percent);
+    Settings::printScale.set(scale);
+    Settings::printPercent.set(percent);
     withFullImage([this, scale, percent](const QImage &image) {
         QPrinter printer(QPrinter::HighResolution);
         printer.setPageOrientation(image.width() > image.height() ? QPageLayout::Landscape
@@ -1593,12 +1532,11 @@ void MainWindow::startSlideshow(std::chrono::milliseconds interval)
 {
     if (m_playlist.isEmpty())
         return;
-    const QSettings settings;
     const int milliseconds = interval.count() > 0 ? int(interval.count())
-                                                  : settings.value("slideshow/interval", 5).toInt() * 1000;
-    m_view->setProperty("slideshow", true);
-    m_view->setTransitions(settings.value("slideshow/fade", false).toBool() && !m_powerSaving);
-    if (settings.value("slideshow/fullScreen", true).toBool() && !isFullScreen()) {
+                                                  : Settings::slideshowInterval.value() * 1000;
+    m_inSlideshow = true;
+    m_view->setTransitions(Settings::slideshowFade.value() && !m_powerSaving);
+    if (Settings::slideshowFullScreen.value() && !isFullScreen()) {
         m_slideshowEnteredFullScreen = true;
         toggleFullScreen();
     }
@@ -1609,7 +1547,7 @@ void MainWindow::startSlideshow(std::chrono::milliseconds interval)
 
 bool MainWindow::browsingFade() const
 {
-    return QSettings().value("view/fade", true).toBool() && !m_powerSaving && !m_lowMemory;
+    return Settings::fade.value() && !m_powerSaving && !m_lowMemory;
 }
 
 void MainWindow::startSlideshowWhenReady()
@@ -1623,10 +1561,10 @@ void MainWindow::startSlideshowWhenReady()
 
 void MainWindow::stopSlideshow()
 {
-    if (!m_view->property("slideshow").toBool())
+    if (!m_inSlideshow)
         return;
     m_slideshow.stop();
-    m_view->setProperty("slideshow", false);
+    m_inSlideshow = false;
     m_view->setTransitions(browsingFade(), 120);
     m_view->setOverlay(QString());
     m_view->unsetCursor();
@@ -1637,16 +1575,15 @@ void MainWindow::stopSlideshow()
 
 void MainWindow::slideshowStep()
 {
-    const QSettings settings;
-    if (m_shuffle->isChecked() || settings.value("slideshow/random", false).toBool()) {
+    if (m_shuffle->isChecked() || Settings::slideshowRandom.value()) {
         m_playlist.random();
-    } else if (!settings.value("slideshow/loop", true).toBool()
+    } else if (!Settings::slideshowLoop.value()
                && m_playlist.index() == m_playlist.count() - 1) {
         stopSlideshow();
         return;
     } else {
         m_playlist.next();
-        m_travel = 1;
+        m_pipeline.setTravel(1);
     }
     showCurrent();
 }
@@ -1657,7 +1594,7 @@ void MainWindow::findDuplicates(bool similar)
     if (files.isEmpty())
         return;
     notify(tr("Comparing %n file(s)…", nullptr, files.size()), 15000); // until the result replaces it
-    const int tolerance = qBound(0, QSettings().value("tools/similarity", 6).toInt(), 20);
+    const int tolerance = qBound(0, Settings::similarity.value(), 20);
     m_toolPool.start([this, files, similar, tolerance] {
         const Duplicates::Groups groups =
             similar ? Duplicates::similar(files, tolerance, &m_cancelTools)
@@ -1737,7 +1674,7 @@ void MainWindow::changeEvent(QEvent *event)
         const bool chrome = !isFullScreen();
         updateTabBar();
         menuBar()->setVisible(chrome);
-        statusBar()->setVisible(chrome && QSettings().value("ui/infoLine", true).toBool());
+        statusBar()->setVisible(chrome && Settings::infoLine.value());
         updateChrome();
         const auto toolbars = findChildren<QToolBar *>();
         for (QToolBar *toolbar : toolbars)
@@ -1795,7 +1732,7 @@ void MainWindow::step(void (Playlist::*move)())
     // Unreadable files are skipped in the direction of travel.
     m_stepDirection = move == &Playlist::next ? 1 : move == &Playlist::previous ? -1 : 0;
     if (m_stepDirection != 0)
-        m_travel = m_stepDirection;
+        m_pipeline.setTravel(m_stepDirection);
     m_skipped = 0;
     (m_playlist.*move)();
     showCurrent();
@@ -1865,7 +1802,7 @@ void MainWindow::contextMenuEvent(QContextMenuEvent *event)
     for (const QString &id : m_view->hasImage() ? withImage : empty) {
         if (id.isEmpty())
             menu.addSeparator();
-        else if (QAction *action = findChild<QAction *>(id))
+        else if (QAction *action = findAction(id))
             menu.addAction(action);
     }
     menu.exec(event->globalPos());
@@ -1879,14 +1816,13 @@ void MainWindow::closeEvent(QCloseEvent *event)
         m_download->abort();
     if (isFullScreen())
         toggleFullScreen();
-    QSettings settings;
-    settings.setValue("window/geometry", saveGeometry());
-    settings.setValue("window/state", saveState());
-    settings.setValue("session/last", m_shownPath);
+    Settings::geometry.set(saveGeometry());
+    Settings::windowState.set(saveState());
+    Settings::lastImage.set(m_shownPath);
     if (!m_fitForThisRun) {
-        settings.setValue("view/fit", int(m_view->preferredFit()));
-        const bool rememberZoom = settings.value("view/rememberZoom", false).toBool();
-        settings.setValue("view/zoom", rememberZoom && m_view->hasImage() && m_view->fitMode() == ImageView::Fit::None
+        Settings::fit.set(int(m_view->preferredFit()));
+        const bool rememberZoom = Settings::rememberZoom.value();
+        Settings::zoom.set(rememberZoom && m_view->hasImage() && m_view->fitMode() == ImageView::Fit::None
                                            ? m_view->zoom() * 100.0
                                            : 0.0);
     }

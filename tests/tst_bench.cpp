@@ -10,6 +10,7 @@
 
 #include <QDockWidget>
 #include <QElapsedTimer>
+#include <QListWidget>
 #include <QLabel>
 #include <QMainWindow>
 #include <QMenuBar>
@@ -528,6 +529,49 @@ private slots:
         bare.setZoomPercent(4000);
         qInfo("pan step: %.1f µs in the window with the File List open, %.1f µs on a bare view",
               inWindow, perStep(&bare));
+    }
+
+    // The File List over a folder of 20,000 files: opening it, stepping, and a rescan
+    // that changes one file.
+    void largeFileList()
+    {
+        QTemporaryDir dir;
+        for (int i = 0; i < 20000; ++i)
+            QFile::copy(m_dir.filePath(QStringLiteral("small%1.png").arg(i % 300, 3, 10, QLatin1Char('0'))),
+                        dir.filePath(QStringLiteral("f%1.png").arg(i, 5, 10, QLatin1Char('0'))));
+        {
+            MainWindow closed; // the same folder with the File List closed
+            closed.resize(1200, 800);
+            closed.show();
+            QElapsedTimer timer;
+            timer.start();
+            closed.open({dir.filePath("f00000.png")});
+            QTRY_VERIFY_WITH_TIMEOUT(status(closed).contains("of 20000"), 30000);
+            qInfo("open 20,000 files with the File List closed: %lld ms to count them", timer.elapsed());
+        }
+        MainWindow window;
+        window.resize(1200, 800);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        window.findChild<QAction *>("fileList")->trigger();
+        auto *dock = window.findChild<QDockWidget *>(QStringLiteral("filelist"));
+        QTRY_VERIFY(dock->isVisible());
+        auto *list = dock->findChild<QListWidget *>();
+        QElapsedTimer timer;
+        timer.start();
+        window.open({dir.filePath("f00000.png")});
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 20000, 30000);
+        qInfo("open 20,000 files with the File List open: %lld ms to list them", timer.elapsed());
+        auto *view = window.findChild<ImageView *>();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), dir.filePath("f00000.png"), 15000);
+        timer.restart();
+        window.findChild<QAction *>("next")->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), dir.filePath("f00001.png"), 15000);
+        qInfo("next with the File List open: %lld ms", timer.elapsed());
+        QFile::remove(dir.filePath("f19999.png"));
+        timer.restart();
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(), 19999, 30000);
+        qInfo("a file removed: the list follows %lld ms later (watcher delay included)", timer.elapsed());
     }
 
     void largeFolders()

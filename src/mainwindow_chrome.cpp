@@ -5,6 +5,7 @@
 // screen, the command palette, the shortcut sheet and moving between panes.
 
 #include "mainwindow.h"
+#include "settings.h"
 
 #include <QPainter>
 
@@ -32,7 +33,6 @@
 #include <QLocale>
 #include <QMenu>
 #include <QMenuBar>
-#include <QSettings>
 #include <QStatusBar>
 #include <QTabBar>
 #include <QTreeView>
@@ -108,7 +108,7 @@ QString plainText(const QAction *action)
 
 void MainWindow::createChrome()
 {
-    auto lookup = [this](const QString &id) { return findChild<QAction *>(id); };
+    auto lookup = [this](const QString &id) { return findAction(id); };
 
     m_toast = new Toast(m_view);
     m_busy = new BusyLine(m_view);
@@ -116,16 +116,15 @@ void MainWindow::createChrome()
     m_controls = new ControlBar(
         m_view, lookup, [this](double percent) { m_view->setZoomPercent(percent); },
         [this] { return menuBar()->actions(); });
-    m_controls->setPinned(QSettings().value("ui/pinControls", false).toBool());
+    m_controls->setPinned(Settings::pinControls.value());
     m_start = new StartScreen(m_view, lookup, [this](const QString &path) { open({path}); });
     m_palette = new CommandPalette(centralWidget());
     m_sheet = new ShortcutSheet(centralWidget());
     connect(m_palette, &CommandPalette::ran, this, [](const QString &id) {
-        QSettings settings;
-        QStringList recent = settings.value("ui/recentCommands").toStringList();
+        QStringList recent = Settings::recentCommands.value();
         recent.removeAll(id);
         recent.prepend(id);
-        settings.setValue("ui/recentCommands", recent.mid(0, 8));
+        Settings::recentCommands.set(recent.mid(0, 8));
     });
 
     // The info line: what is shown, quietly, under the image.
@@ -152,7 +151,7 @@ void MainWindow::createChrome()
     m_pixelReadout->setCursor(Qt::PointingHandCursor);
     m_pixelReadout->setToolTip(tr("Click to copy the color; click again for the next format.\n"
                                   "%1 copies the color under the pointer the same way.")
-                                   .arg(findChild<QAction *>(QStringLiteral("copyColor"))->shortcut().toString(QKeySequence::NativeText)));
+                                   .arg(action(QStringLiteral("copyColor"))->shortcut().toString(QKeySequence::NativeText)));
     m_pixelReadout->setContextMenuPolicy(Qt::ActionsContextMenu);
     if (auto *formats = findChild<QMenu *>(QStringLiteral("colorMenu")))
         m_pixelReadout->addActions(formats->actions());
@@ -170,7 +169,7 @@ void MainWindow::createChrome()
 #endif
     statusBar()->setContentsMargins(kInset, 0, kInset, 0);
     statusBar()->setStyleSheet(QStringLiteral("QStatusBar::item { border: none; }"));
-    statusBar()->setVisible(QSettings().value("ui/infoLine", true).toBool());
+    statusBar()->setVisible(Settings::infoLine.value());
 
     // Keyboard reach of the panels: they take the focus from F6 (not from a click, which
     // would take the arrow keys away from the image), and keep their keys while they have it.
@@ -189,7 +188,7 @@ void MainWindow::createChrome()
 
     // Zooming from the keyboard says how far, when the controls do not show it.
     for (const char *id : {"zoomIn", "zoomOut", "actualSize", "fit", "fitWidth", "fitHeight"}) {
-        if (QAction *action = findChild<QAction *>(QString::fromLatin1(id))) {
+        if (QAction *action = findAction(QString::fromLatin1(id))) {
             connect(action, &QAction::triggered, this, [this] {
                 QTimer::singleShot(160, this, [this] {
                     if (m_view->hasImage() && !m_controls->isRevealed())
@@ -203,7 +202,7 @@ void MainWindow::createChrome()
         loadInformation();
         updateChrome();
     });
-    if (QAction *loupe = findChild<QAction *>(QStringLiteral("loupe")))
+    if (QAction *loupe = action(QStringLiteral("loupe")))
         connect(loupe, &QAction::toggled, this, [this] { updateChrome(); });
 
     arrangeMenus();
@@ -263,7 +262,7 @@ void MainWindow::arrangeMenus()
                 if (QMenu *sub = findChild<QMenu *>(item.mid(1)))
                     entry = sub->menuAction();
             } else {
-                entry = findChild<QAction *>(item);
+                entry = findAction(item);
             }
             if (!entry)
                 continue; // a command this platform or build does not have
@@ -370,7 +369,7 @@ void MainWindow::activateProperty(QTreeWidgetItem *item)
         return; // a section's title
     const QString command = item->data(0, Qt::UserRole).toString();
     if (!command.isEmpty()) {
-        if (QAction *action = findChild<QAction *>(command))
+        if (QAction *action = findAction(command))
             action->trigger();
         return;
     }
@@ -425,7 +424,7 @@ void MainWindow::updateChrome()
     if (start != m_start->isVisible())
         m_start->setVisible(start);
     // The info line, unless it is turned off, in full screen, or has nothing to say yet.
-    const bool info = !isFullScreen() && !start && QSettings().value("ui/infoLine", true).toBool();
+    const bool info = !isFullScreen() && !start && Settings::infoLine.value();
     if (info != statusBar()->isVisibleTo(this))
         statusBar()->setVisible(info);
     // The position shows in the controls only when the info line, which has it, does not.
@@ -519,7 +518,7 @@ void MainWindow::copyPixel(int format)
     m_pixelFormat = format;
     m_pixelCopiedAt = cycling ? now : 0;
     if (cycling) {
-        const QString again = findChild<QAction *>(QStringLiteral("copyColor"))->shortcut().toString(QKeySequence::NativeText);
+        const QString again = action(QStringLiteral("copyColor"))->shortcut().toString(QKeySequence::NativeText);
         notify(tr("Copied %1  ·  %2 again for %3").arg(text, again, tr(kFormatNames[(format + 1) % kColorFormats])));
     } else {
         notify(tr("Copied %1").arg(text));
@@ -554,14 +553,14 @@ void MainWindow::findCommand()
         entries.append({action->objectName(), plainText(action), detail,
                         action->shortcut().toString(QKeySequence::NativeText), [action] { action->trigger(); }});
     }
-    const QStringList recent = QSettings().value("recent").toStringList();
+    const QStringList recent = Settings::recent.value();
     for (const QString &path : recent.mid(0, 8)) {
         const QFileInfo info(path);
         if (info.exists())
             entries.append({QString(), tr("Open %1").arg(info.fileName()), info.absolutePath(), QString(),
                             [this, path] { open({path}); }});
     }
-    m_palette->open(entries, QSettings().value("ui/recentCommands").toStringList(), m_playlist.count(),
+    m_palette->open(entries, Settings::recentCommands.value(), m_playlist.count(),
                     [this](int number) {
                         if (m_playlist.select(number - 1))
                             showCurrent();
@@ -623,7 +622,7 @@ void MainWindow::escape()
         m_view->clearSelection();
         return;
     }
-    if (m_view->property("slideshow").toBool())
+    if (m_inSlideshow)
         stopSlideshow();
     else if (isFullScreen())
         toggleFullScreen();

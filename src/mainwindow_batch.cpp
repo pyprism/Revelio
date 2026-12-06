@@ -4,6 +4,7 @@
 // Several files at once, undo, and sharing helpers.
 
 #include "mainwindow.h"
+#include "settings.h"
 
 #include "batch.h"
 #include "contactsheet.h"
@@ -27,7 +28,6 @@
 #include <QMessageBox>
 #include <QMimeData>
 #include <QPushButton>
-#include <QSettings>
 #include <QStatusBar>
 #include <QUrl>
 
@@ -98,7 +98,7 @@ void MainWindow::undoFileOperation()
             QMessageBox::warning(this, tr("Undo"), error);
         else
             notify(tr("Undone: %1").arg(step.text), 4000);
-        m_loader.clearCache();
+        m_pipeline.clearCache();
         if (!m_directory.isEmpty())
             scan(m_directory, QString());
         else if (m_shownPath.isEmpty() || !QFileInfo::exists(m_shownPath))
@@ -180,15 +180,14 @@ void MainWindow::batchCopyMove(bool move)
     if (paths.isEmpty() || m_fileBusy)
         return;
     const auto resume = holdStill();
-    QSettings settings;
     const QString folder = QFileDialog::getExistingDirectory(
         this, move ? tr("Move to Folder") : tr("Copy to Folder"),
-        settings.value("lastTarget", QFileInfo(paths.first()).absolutePath()).toString());
+        Settings::lastTarget.value(QFileInfo(paths.first()).absolutePath()));
     if (folder.isEmpty()) {
         resume();
         return;
     }
-    settings.setValue("lastTarget", folder);
+    Settings::lastTarget.set(folder);
     if (move)
         m_view->releaseFile();
     auto done = std::make_shared<QList<QPair<QString, QString>>>(); // old, new
@@ -436,9 +435,8 @@ void MainWindow::copyFileToClipboard()
     const QString path = m_shownPath;
     if (path.isEmpty())
         return;
-    QSettings settings;
     // The file is shared as it is, including where the photo was taken.
-    if (settings.value("warn/gps", true).toBool() && readExifSummary(path).hasGps) {
+    if (Settings::warnGps.value() && readExifSummary(path).hasGps) {
         QMessageBox box(QMessageBox::Warning, tr("Location in This Photo"),
                         tr("This photo records where it was taken. Whoever receives the file can "
                            "see the location.\n\nTo share without it, use Tools > Resize for "
@@ -452,7 +450,7 @@ void MainWindow::copyFileToClipboard()
         if (box.clickedButton() != static_cast<QAbstractButton *>(copy))
             return;
         if (again->isChecked())
-            settings.setValue("warn/gps", false);
+            Settings::warnGps.set(false);
     }
     auto *data = new QMimeData;
     data->setUrls({QUrl::fromLocalFile(path)});

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Ashutosh Das
 
 #include "dialogs.h"
+#include "settings.h"
 
 #include "extraformats.h"
 #include "imageloader.h"
@@ -210,21 +211,22 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &commands, QWidget *parent
         }
         rows << row;
     };
-    auto spin = [&](QFormLayout *form, const QString &label, const QString &key, int fallback, int low,
+    // Each box is named after its setting's key, which is how it is stored on OK.
+    auto spin = [&](QFormLayout *form, const QString &label, const Setting<int> &setting, int low,
                     int high, const QString &suffix, const QString &hint = QString()) {
         auto *box = new QSpinBox;
         box->setRange(low, high);
         box->setSuffix(suffix);
-        box->setValue(settings.value(key, fallback).toInt());
-        box->setObjectName(key);
+        box->setValue(setting.value());
+        box->setObjectName(QLatin1String(setting.key));
         add(form, label, box, hint);
         return box;
     };
-    auto check = [&](QFormLayout *form, const QString &label, const QString &key, bool fallback,
+    auto check = [&](QFormLayout *form, const QString &label, const Setting<bool> &setting,
                      const QString &hint = QString()) {
         auto *box = new QCheckBox(label);
-        box->setChecked(settings.value(key, fallback).toBool());
-        box->setObjectName(key);
+        box->setChecked(setting.value());
+        box->setObjectName(QLatin1String(setting.key));
         add(form, QString(), box, hint);
         return box;
     };
@@ -265,13 +267,13 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &commands, QWidget *parent
     QFormLayout *appearance = page(tr("Appearance"));
     auto *theme = new QComboBox;
     theme->addItems({tr("Follow system"), tr("Light"), tr("Dark")});
-    theme->setCurrentIndex(settings.value("view/theme", 0).toInt());
+    theme->setCurrentIndex(Settings::theme.value());
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     add(appearance, tr("Theme"), theme);
 #else
     theme->hide();
 #endif
-    const auto accentChoice = colorButton(settings.value("view/accent").toString());
+    const auto accentChoice = colorButton(Settings::accent.value());
     QPushButton *accent = accentChoice.first;
     const std::function<void()> showAccent = accentChoice.second;
     accent->setAccessibleName(tr("Accent color"));
@@ -289,62 +291,62 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &commands, QWidget *parent
     add(appearance, tr("Accent color"), accentRow);
     auto *background = new QComboBox;
     background->addItems({tr("Theme"), tr("Light"), tr("Dark"), tr("Checkerboard"), tr("Custom")});
-    background->setCurrentIndex(settings.value("view/background", 0).toInt());
+    background->setCurrentIndex(Settings::background.value());
     add(appearance, tr("Background"), background);
-    QPushButton *color = colorButton(settings.value("view/backgroundColor", QStringLiteral("#404040")).toString()).first;
+    QPushButton *color = colorButton(Settings::backgroundColor.value()).first;
     color->setAccessibleName(tr("Custom background color"));
     connect(color, &QPushButton::clicked, background, [background] { background->setCurrentIndex(4); });
     add(appearance, tr("Custom color"), color, tr("Used when the background is Custom."));
-    spins << spin(appearance, tr("Border around the image"), "view/border", 0, 0, 12, tr(" px"));
+    spins << spin(appearance, tr("Border around the image"), Settings::border, 0, 12, tr(" px"));
 
     // Viewing
     QFormLayout *viewing = page(tr("Viewing"));
-    checks << check(viewing, tr("Trackpad scrolling moves the image"), "view/scrollPans", false,
+    checks << check(viewing, tr("Trackpad scrolling moves the image"), Settings::scrollPans,
                     tr("Zoom with Ctrl or ⌘ and scroll, or by pinching."))
-           << check(viewing, tr("Show scroll bars when the image is larger than the window"), "view/scrollBars", false)
-           << check(viewing, tr("Fade from one image to the next"), "view/fade", true,
+           << check(viewing, tr("Show scroll bars when the image is larger than the window"), Settings::scrollBars)
+           << check(viewing, tr("Fade from one image to the next"), Settings::fade,
                     tr("A short fade while browsing. Off in power saving and low memory modes."))
-           << check(viewing, tr("Animate zooming"), "view/animatedZoom", false)
-           << check(viewing, tr("Remember the zoom level between runs"), "view/rememberZoom", false);
+           << check(viewing, tr("Animate zooming"), Settings::animatedZoom)
+           << check(viewing, tr("Remember the zoom level between runs"), Settings::rememberZoom);
 
     // Slideshow
     QFormLayout *slideshow = page(tr("Slideshow"));
-    spins << spin(slideshow, tr("Interval"), "slideshow/interval", 5, 1, 3600, tr(" s"));
-    checks << check(slideshow, tr("Full screen"), "slideshow/fullScreen", true)
-           << check(slideshow, tr("Loop at the end"), "slideshow/loop", true)
-           << check(slideshow, tr("Random order"), "slideshow/random", false)
-           << check(slideshow, tr("Fade between images"), "slideshow/fade", false)
-           << check(slideshow, tr("Show the file name"), "slideshow/name", false);
+    spins << spin(slideshow, tr("Interval"), Settings::slideshowInterval, 1, 3600, tr(" s"));
+    checks << check(slideshow, tr("Full screen"), Settings::slideshowFullScreen)
+           << check(slideshow, tr("Loop at the end"), Settings::slideshowLoop)
+           << check(slideshow, tr("Random order"), Settings::slideshowRandom)
+           << check(slideshow, tr("Fade between images"), Settings::slideshowFade)
+           << check(slideshow, tr("Show the file name"), Settings::slideshowName);
 
     // Files
     QFormLayout *files = page(tr("Files"));
-    checks << check(files, tr("Confirm before moving to the trash"), "confirm/trash", false,
+    checks << check(files, tr("Confirm before moving to the trash"), Settings::confirmTrash,
                     tr("Ctrl+Z puts a trashed file back either way."));
-    auto *editor = new QLineEdit(settings.value("external/editor").toString());
+    auto *editor = new QLineEdit(Settings::editor.value());
     editor->setPlaceholderText(tr("Program name or path"));
     editor->setMinimumWidth(260);
     add(files, tr("External editor"), editor, tr("Used by Edit with External Program."));
 
     // Startup
     QFormLayout *startup = page(tr("Startup"));
-    checks << check(startup, tr("Reopen the last image"), "session/reopen", false)
-           << check(startup, tr("Restore windows and tabs"), "session/restoreTabs", false,
+    checks << check(startup, tr("Reopen the last image"), Settings::reopen)
+           << check(startup, tr("Restore windows and tabs"), Settings::restoreTabs,
                     tr("As they were at the last change."))
-           << check(startup, tr("Open new files in the running window"), "session/singleInstance", false,
+           << check(startup, tr("Open new files in the running window"), Settings::singleInstance,
                     tr("Instead of a new window for each file opened from outside."));
 
     // Performance
     QFormLayout *performance = page(tr("Performance"));
-    spins << spin(performance, tr("Image cache"), "cache/images", 192, 0, 4096, tr(" MB"),
+    spins << spin(performance, tr("Image cache"), Settings::cacheImages, 0, 4096, tr(" MB"),
                   tr("Decoded images kept for going back and forth."));
-    checks << check(performance, tr("Preload neighboring images"), "cache/preload", true)
-           << check(performance, tr("Low memory mode"), "memory/low", false, tr("A small cache and no preloading."))
-           << check(performance, tr("Power saving mode"), "memory/power", false,
+    checks << check(performance, tr("Preload neighboring images"), Settings::preload)
+           << check(performance, tr("Low memory mode"), Settings::lowMemory, tr("A small cache and no preloading."))
+           << check(performance, tr("Power saving mode"), Settings::powerSaving,
                     tr("No animations, and a pause while the window is in the background."));
 
     // Tools
     QFormLayout *toolsPage = page(tr("Tools"));
-    spins << spin(toolsPage, tr("Similar-image tolerance"), "tools/similarity", 6, 0, 20, QString(),
+    spins << spin(toolsPage, tr("Similar-image tolerance"), Settings::similarity, 0, 20, QString(),
                   tr("How many of the 64 comparison bits may differ. Higher finds more, and less alike, images."));
 
     // Keyboard: every command with its keys; search finds by name or by key.
@@ -448,10 +450,10 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &commands, QWidget *parent
     connect(categories, &QListWidget::currentRowChanged, this, [pages](int row) {
         if (row >= 0) {
             pages->setCurrentIndex(row);
-            QSettings().setValue("ui/preferencesPage", row);
+            Settings::preferencesPage.set(row);
         }
     });
-    categories->setCurrentRow(qBound(0, settings.value("ui/preferencesPage", 0).toInt(), int(forms.size()) - 1));
+    categories->setCurrentRow(qBound(0, Settings::preferencesPage.value(), int(forms.size()) - 1));
 
     // Keys: typing searches, ↑ ↓ choose the category, Enter goes into it, Esc clears first.
     // Ctrl+Tab and Ctrl+Shift+Tab move between categories from anywhere.
@@ -519,11 +521,11 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &commands, QWidget *parent
             return;
         }
         QSettings store;
-        store.setValue("view/theme", theme->currentIndex());
-        store.setValue("view/background", background->currentIndex());
-        store.setValue("view/backgroundColor", color->property("color"));
-        store.setValue("view/accent", accent->property("color"));
-        store.setValue("external/editor", editor->text().trimmed());
+        Settings::theme.set(theme->currentIndex());
+        Settings::background.set(background->currentIndex());
+        Settings::backgroundColor.set(color->property("color").toString());
+        Settings::accent.set(accent->property("color").toString());
+        Settings::editor.set(editor->text().trimmed());
         for (QSpinBox *box : spins)
             store.setValue(box->objectName(), box->value());
         for (QCheckBox *box : checks)

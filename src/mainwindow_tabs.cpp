@@ -4,6 +4,7 @@
 // Tabs and the saved session.
 
 #include "mainwindow.h"
+#include "settings.h"
 
 #include <QAction>
 #include <QApplication>
@@ -16,7 +17,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
-#include <QSettings>
 #include <QTabBar>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -64,7 +64,7 @@ void MainWindow::createTabActions(QMenu *file, QMenu *go)
     command(file, "newTab", tr("New &Tab"), {K(Qt::CTRL | Qt::Key_T)}, [this] { newTab(); });
     command(file, "openInNewTab", tr("Open in New Ta&b…"), {K(Qt::CTRL | Qt::ALT | Qt::Key_O)}, [this] {
         const QStringList files = QFileDialog::getOpenFileNames(
-            this, tr("Open in New Tab"), QSettings().value("lastFolder", QDir::homePath()).toString());
+            this, tr("Open in New Tab"), Settings::lastFolder.value(QDir::homePath()));
         if (!files.isEmpty())
             newTab(files);
     });
@@ -227,7 +227,7 @@ void MainWindow::scheduleSessionSave(bool cancel)
     }
     if (cancel)
         timer->stop();
-    else if (QSettings().value("session/restoreTabs", false).toBool())
+    else if (Settings::restoreTabs.value())
         timer->start();
 }
 
@@ -257,8 +257,7 @@ void MainWindow::saveSessionNow()
         object["active"] = window->m_currentTab;
         windows.append(object);
     }
-    QSettings().setValue("session/windows",
-                         QString::fromUtf8(QJsonDocument(windows).toJson(QJsonDocument::Compact)));
+    Settings::windows.set(QString::fromUtf8(QJsonDocument(windows).toJson(QJsonDocument::Compact)));
 }
 
 void MainWindow::restoreTabs(const QJsonObject &window)
@@ -321,7 +320,7 @@ void MainWindow::restoreTabs(const QJsonObject &window)
 bool MainWindow::restoreSession()
 {
     const QJsonArray windows = QJsonDocument::fromJson(
-        QSettings().value("session/windows").toString().toUtf8()).array();
+        Settings::windows.value().toUtf8()).array();
     if (windows.isEmpty())
         return false;
     bool first = true;

@@ -29,6 +29,7 @@ qt_add_library(revelio_core STATIC
     src/tools.cpp src/tools.h
     src/imagefilter.cpp src/imagefilter.h
     src/imageloader.cpp src/imageloader.h
+    src/imagepipeline.cpp src/imagepipeline.h
     src/imageview.cpp src/imageview.h
     src/mainwindow.cpp src/mainwindow.h
     src/mainwindow_browse.cpp
@@ -40,6 +41,7 @@ qt_add_library(revelio_core STATIC
     src/metadata.cpp src/metadata.h
     src/playlist.cpp src/playlist.h
     src/progress.cpp src/progress.h
+    src/settings.h
     src/settingsio.cpp src/settingsio.h
     src/mainwindow_chrome.cpp
     src/mainwindow_panels.cpp

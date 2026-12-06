@@ -16,7 +16,6 @@
 #include <QPainter>
 #include <QPropertyAnimation>
 #include <QScrollBar>
-#include <QSettings>
 #include <QToolButton>
 
 namespace {
@@ -71,7 +70,7 @@ void MainWindow::createPanelChrome()
             qOverload<>(&QTimer::start));
 
     auto *header = qobject_cast<PanelHeader *>(m_fileListDock->titleBarWidget());
-    QAction *grid = findChild<QAction *>(QStringLiteral("fileListGrid"));
+    QAction *grid = action(QStringLiteral("fileListGrid"));
     if (header && grid) {
         QToolButton *button = header->addButton(QStringLiteral("fileListLayout"), QString(), grid->text().remove('&'));
         auto sync = [header, button, grid] {

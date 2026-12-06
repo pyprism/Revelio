@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Ashutosh Das
 
 #include "ui/startscreen.h"
+#include "settings.h"
 
 #include "ui/icons.h"
 #include "ui/overlay.h"
@@ -17,7 +18,6 @@
 #include <QListWidget>
 #include <QPainter>
 #include <QPushButton>
-#include <QSettings>
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
 
@@ -181,7 +181,7 @@ void StartScreen::refresh()
                            quiet.name(QColor::HexArgb)));
 
     m_recent->clear();
-    const QStringList recent = QSettings().value("recent").toStringList();
+    const QStringList recent = Settings::recent.value();
     for (const QString &path : recent) {
         const QFileInfo info(path);
         if (!info.exists())
