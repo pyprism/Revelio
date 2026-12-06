@@ -18,6 +18,8 @@ qt_add_library(revelio_core STATIC
     src/animator.cpp src/animator.h
     src/batch.cpp src/batch.h
     src/clitool.cpp src/clitool.h
+    src/colorvision.cpp src/colorvision.h
+    src/colorvisiondialog.cpp src/colorvisiondialog.h
     src/commandline.cpp src/commandline.h
     src/contactsheet.cpp src/contactsheet.h
     src/dialogs.cpp src/dialogs.h
@@ -39,6 +41,7 @@ qt_add_library(revelio_core STATIC
     src/mainwindow_tabs.cpp
     src/mainwindow_url.cpp
     src/mainwindow_view.cpp
+    src/mainwindow_colorvision.cpp
     src/metadata.cpp src/metadata.h
     src/playlist.cpp src/playlist.h
     src/progress.cpp src/progress.h

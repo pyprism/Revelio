@@ -69,6 +69,12 @@ inline const Setting<double> zoom{"view/zoom", 0.0};
 inline const Setting<bool> colorManaged{"color/managed", true};
 inline const Setting<int> animationLoop{"animation/loop", 0};
 
+// Color vision: the correction found by tuning (ColorVision::Type, 0 to 1), and whether it
+// is on.
+inline const Setting<int> colorVisionType{"colorVision/type", 0};
+inline const Setting<double> colorVisionAmount{"colorVision/amount", 0.75};
+inline const Setting<bool> colorVisionOn{"colorVision/on", false};
+
 // Slideshow
 inline const Setting<int> slideshowInterval{"slideshow/interval", 5}; // seconds
 inline const Setting<bool> slideshowFullScreen{"slideshow/fullScreen", true};

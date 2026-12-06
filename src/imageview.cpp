@@ -124,6 +124,7 @@ void ImageView::setImage(const LoadResult &result)
     m_page = result.page;
     m_pageCount = result.pageCount;
     m_image = result.image;
+    m_display = result.display.size() == result.image.size() ? result.display : QImage();
     m_svg = result.svg;
     m_fullSize = result.size();
     if (keep) {
@@ -140,10 +141,11 @@ void ImageView::setImage(const LoadResult &result)
         if (m_loop != Animator::Loop::Forever)
             m_animator->setLoop(m_loop);
         connect(m_animator, &Animator::frame, this,
-                [this, animator = m_animator](const QImage &frame, int index) {
+                [this, animator = m_animator](const QImage &frame, const QImage &display, int index) {
             if (animator != m_animator)
                 return; // queued by an animation that has since been replaced
             m_image = frame;
+            m_display = display;
             m_clipMask = QImage();
             m_frameIndex = index;
             update();
@@ -162,14 +164,23 @@ void ImageView::setImage(const LoadResult &result)
     viewChanged();
 }
 
-void ImageView::replacePixels(const QImage &image)
+void ImageView::replacePixels(const QImage &image, const QImage &display)
 {
     if (image.isNull() || m_image.isNull())
         return;
     m_image = image;
+    m_display = display.size() == image.size() ? display : QImage();
     m_clipMask = QImage();
     m_requestedFull = false; // the new pixels may still be too few, after a resize
     viewChanged();
+    update();
+}
+
+void ImageView::setDisplayImage(const QImage &display, qint64 forImage)
+{
+    if (m_image.isNull() || m_image.cacheKey() != forImage)
+        return;
+    m_display = display.size() == m_image.size() ? display : QImage();
     update();
 }
 
@@ -178,6 +189,7 @@ void ImageView::clear(const QString &message)
     delete m_animator;
     m_animator = nullptr;
     m_image = QImage();
+    m_display = QImage();
     m_clipMask = QImage();
     m_selection = QRectF();
     m_selecting = false;
@@ -724,7 +736,7 @@ void ImageView::paintEvent(QPaintEvent *)
     if (m_svg)
         m_svg->render(&painter, full);
     else if (!m_image.isNull())
-        painter.drawImage(full, m_image);
+        painter.drawImage(full, m_display.isNull() ? m_image : m_display);
     painter.restore();
 
     // Pixel grid at high zoom, drawn only over the visible area.
@@ -791,7 +803,7 @@ void ImageView::paintEvent(QPaintEvent *)
             QImage patch(kSide, kSide, QImage::Format_ARGB32_Premultiplied);
             patch.fill(Qt::black);
             QPainter inner(&patch);
-            inner.drawImage(QPoint(), m_image, area);
+            inner.drawImage(QPoint(), m_display.isNull() ? m_image : m_display, area); // as on screen
             inner.end();
             const int size = kSide * kMagnify;
             QPoint at = (m_hover + QPointF(24, 24)).toPoint();

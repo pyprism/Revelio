@@ -35,7 +35,8 @@ public:
     void last() { jumpTo(-1); }
 
 signals:
-    void frame(const QImage &image, int index);
+    // `display` is the frame as shown, for color vision; null when the same.
+    void frame(const QImage &image, const QImage &display, int index);
     // Frame count and total length (0 until a pass has played), once known.
     void info(int frames, qint64 milliseconds);
     // Playback reached the end and stopped.

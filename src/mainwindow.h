@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "colorvision.h"
 #include "commandline.h"
 #include "filewatcher.h"
 #include "imagefilter.h"
@@ -72,6 +73,10 @@ public:
     // The window that files from outside (another instance, "Open With")
     // belong to: the last one used that is still visible.
     static MainWindow *target();
+    static QList<MainWindow *> all(); // most recently used first
+    // Sets the color vision display from the settings, for every window (and for decodes
+    // started before any window exists).
+    static void applyColorVision();
     static void openFromOutside(const CommandLine::Request &request);
     static void openExternally(const QStringList &paths); // files, folders and web addresses
     ~MainWindow() override;
@@ -184,6 +189,12 @@ private:
     void copyColorText(int format); // the color last read, without reading the file
     void installCommandLineTool();
     void createViewExtras(QMenu *view, QMenu *animation);
+    // Color vision (mainwindow_colorvision.cpp).
+    void createColorVisionMenu(QMenu *view);
+    static ColorVision::Display colorVisionDisplay(); // from the settings
+    void syncColorVisionActions();
+    void setHighlight(ColorVision::Hue hue);
+    void tuneColorVision();
     void createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu *go, QMenu *favorites,
                             QMenu *tools);
     void createBatchExtras(QMenu *file, QMenu *edit, QMenu *tools);
@@ -356,4 +367,8 @@ private:
     QTimer m_thumbTimer;
     void setFileListGrid(bool grid);
     QAction *m_shuffle = nullptr;
+    QAction *m_correctColors = nullptr;
+    QAction *m_highlightUnderPointer = nullptr;
+    QList<QAction *> m_strengthActions;
+    QList<QAction *> m_highlightActions;
 };

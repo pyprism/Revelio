@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Ashutosh Das
 
+#include "colorvision.h"
+#include "colorvisiondialog.h"
 #include "dialogs.h"
+#include "imageloader.h"
 #include "imageview.h"
 #include "mainwindow.h"
 #include "ui/canvasmarks.h"
@@ -25,6 +28,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QSlider>
 #include <QMimeData>
 #include <QTableWidget>
 #include <QTimer>
@@ -88,6 +92,7 @@ private slots:
     void init()
     {
         QSettings().clear();
+        ColorVision::setDisplay({}); // shared by every window
         Overlay::setAnimated(false); // no waiting for fades
     }
 
@@ -709,6 +714,128 @@ private slots:
         QVERIFY(action(window, QStringLiteral("fileList"))->shortcuts().contains(QKeySequence(Qt::Key_B)));
         QVERIFY(action(window, QStringLiteral("fileList"))->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_L)));
         QVERIFY(action(window, QStringLiteral("commands"))->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_K)));
+    }
+
+    // ------------------------------------------------------------ color vision
+
+    // A red half and a green half, which a deutan confuses.
+    QString redAndGreen(QTemporaryDir &dir)
+    {
+        QImage image(40, 20, QImage::Format_RGB32);
+        for (int x = 0; x < 40; ++x) {
+            for (int y = 0; y < 20; ++y)
+                image.setPixel(x, y, x < 20 ? qRgb(200, 60, 40) : qRgb(70, 150, 50));
+        }
+        const QString path = dir.filePath("redgreen.png");
+        image.save(path);
+        return path;
+    }
+
+    void correctedColorsShowAndTheOriginalsAreRead()
+    {
+        QTemporaryDir dir;
+        const QString path = redAndGreen(dir);
+        QSettings settings;
+        settings.setValue("colorVision/type", int(ColorVision::Type::Deutan));
+        settings.setValue("colorVision/amount", 1.0);
+        settings.setValue("colorVision/on", true);
+        MainWindow window;
+        window.show();
+        window.open({path});
+        ImageView *shown = view(window);
+        QTRY_VERIFY(shown->hasImage());
+        QTRY_VERIFY(!shown->displayImage().isNull());
+        QVERIFY(shown->displayImage().pixel(5, 5) != shown->image().pixel(5, 5));
+        QCOMPARE(shown->image().pixelColor(5, 5), QColor(200, 60, 40)); // the file's own
+        QVERIFY(action(window, QStringLiteral("correctColors"))->isChecked());
+        // The readout and Copy Color describe the original color, by name too.
+        emit shown->pixelHovered(QPoint(5, 5), shown->image().pixelColor(5, 5));
+        auto *label = window.statusBar()->findChild<QLabel *>("pixel");
+        QVERIFY2(label->text().contains("#c83c28") && label->text().contains("≈ red"), qPrintable(label->text()));
+        action(window, QStringLiteral("copyColor"))->trigger();
+        QTRY_COMPARE(QApplication::clipboard()->text(), QStringLiteral("#c83c28"));
+        QVERIFY(window.findChild<Toast *>()->text().contains("(red)"));
+    }
+
+    void correctionTurnsOffAndOnWithoutDecodingAgain()
+    {
+        QTemporaryDir dir;
+        const QString path = redAndGreen(dir);
+        QSettings settings;
+        settings.setValue("colorVision/type", int(ColorVision::Type::Protan));
+        settings.setValue("colorVision/on", true);
+        MainWindow window;
+        window.show();
+        window.open({path});
+        ImageView *shown = view(window);
+        QTRY_VERIFY(!shown->displayImage().isNull());
+        const qint64 decoded = shown->image().cacheKey();
+        action(window, QStringLiteral("correctColors"))->trigger();
+        QTRY_VERIFY(shown->displayImage().isNull());
+        QVERIFY(!settings.value("colorVision/on").toBool());
+        action(window, QStringLiteral("correctColors"))->trigger();
+        QTRY_VERIFY(!shown->displayImage().isNull());
+        QCOMPARE(shown->image().cacheKey(), decoded); // the same pixels, made again for display only
+    }
+
+    void highlightKeepsOnlyTheHueUnderThePointer()
+    {
+        QTemporaryDir dir;
+        const QString path = redAndGreen(dir);
+        MainWindow window;
+        window.show();
+        window.open({path});
+        ImageView *shown = view(window);
+        QTRY_VERIFY(shown->hasImage());
+        QVERIFY(shown->displayImage().isNull());
+        emit shown->pixelHovered(QPoint(5, 5), shown->image().pixelColor(5, 5));
+        action(window, QStringLiteral("highlightHue"))->trigger();
+        QTRY_VERIFY(!shown->displayImage().isNull());
+        QCOMPARE(shown->displayImage().pixelColor(5, 5), QColor(200, 60, 40)); // red stays
+        const QColor green = shown->displayImage().pixelColor(30, 5);
+        QVERIFY(green.red() == green.green() && green.green() == green.blue()); // green goes gray
+        QTRY_VERIFY(status(window).contains("only red"));
+        action(window, QStringLiteral("highlightHue"))->trigger();
+        QTRY_VERIFY(shown->displayImage().isNull());
+        QVERIFY(!status(window).contains("only red"));
+    }
+
+    void tuningFindsTheCorrectionChosen()
+    {
+        ColorVisionDialog dialog(QImage(60, 40, QImage::Format_RGB32));
+        dialog.show();
+        dialog.findChild<QPushButton *>("start")->click();
+        dialog.findChild<QToolButton *>("type2")->click(); // the deutan panel
+        dialog.findChild<QToolButton *>("strength2")->click(); // 75%
+        QCOMPARE(dialog.type(), ColorVision::Type::Deutan);
+        QCOMPARE(dialog.amount(), 0.75);
+        auto *slider = dialog.findChild<QSlider *>("strength");
+        QCOMPARE(slider->value(), 75);
+        slider->setValue(60); // fine tuning
+        QCOMPARE(dialog.amount(), 0.6);
+        dialog.findChild<QPushButton *>("save")->click();
+        QCOMPARE(dialog.result(), int(QDialog::Accepted));
+
+        ColorVisionDialog normal{QImage()};
+        normal.show();
+        normal.findChild<QPushButton *>("start")->click();
+        normal.findChild<QPushButton *>("allSame")->click();
+        QCOMPARE(normal.type(), ColorVision::Type::None);
+        QVERIFY(normal.findChild<QLabel *>("summary")->text().contains("No correction needed"));
+    }
+
+    void animationFramesAreCorrectedToo()
+    {
+        ColorVision::setDisplay({ColorVision::correction(ColorVision::Type::Deutan, 1.0), ColorVision::Hue::None});
+        ImageView shown;
+        shown.resize(200, 200);
+        shown.show();
+        shown.setImage(ImageLoader::decode(QStringLiteral(TEST_DATA_DIR "/anim.gif")));
+        QVERIFY(shown.isAnimated());
+        QTRY_VERIFY(shown.frameIndex() > 0); // a frame from the animation itself
+        QTRY_VERIFY(!shown.displayImage().isNull());
+        QCOMPARE(shown.displayImage().size(), shown.image().size());
+        ColorVision::setDisplay({});
     }
 };
 

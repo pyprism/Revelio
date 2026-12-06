@@ -441,6 +441,7 @@ int main(int argc, char *argv[])
     if (request.paths.size() == 1 && request.urls.isEmpty() && request.standardInputFile.isEmpty()
         && QFileInfo(request.paths.first()).isFile()) {
         ImageLoader::setColorManagement(Settings::colorManaged.value()); // as the window will
+        MainWindow::applyColorVision();
         if (const QScreen *screen = QGuiApplication::primaryScreen()) {
             ImageLoader::decodeAhead(request.paths.first(),
                                      ImagePipeline::boundFor((QSizeF(screen->size()) * screen->devicePixelRatio()).toSize()));

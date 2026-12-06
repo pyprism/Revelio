@@ -42,6 +42,9 @@ public:
     void setCacheLimit(int megabytes) { m_loader.setCacheLimit(megabytes); }
     void clearCache() { m_loader.clearCache(); }
     void loadMetadata(const LoadResult &result) { m_loader.loadMetadata(result); }
+    // The display transform changed: the picture on screen and the neighbors' cached
+    // copies are made again, without decoding.
+    void refreshDisplay();
 
     // The view in device pixels, rounded up so that a small resize keeps the same bound.
     QSize decodeBound() const;

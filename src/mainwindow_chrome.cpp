@@ -231,7 +231,7 @@ void MainWindow::arrangeMenus()
         {tr("&View"),
          {"fit", "fitWidth", "fitHeight", "actualSize", "zoomIn", "zoomOut", "zoomTo", "integerZoom",
           "lockView", "@panMenu", "", "information", "histogram", "fileList", "fileListGrid", "", "fullScreen", "slideshow",
-          "", "pinControls", "infoLine"}},
+          "", "pinControls", "infoLine", "", "@colorVisionMenu"}},
         {tr("&Image"),
          {"rotateRight", "rotateLeft", "rotateHalf", "tilt", "flipH", "flipV", "resetTransform",
           "showOriginal", "", "loupe", "clipping", "@guidesMenu", "clearSelection", "colorManagement", "",
@@ -525,11 +525,15 @@ void MainWindow::copyColorText(int format)
     QApplication::clipboard()->setText(text);
     m_pixelFormat = format;
     m_pixelCopiedAt = cycling ? now : 0;
+    // The color in words too, for anyone who cannot tell it by looking.
+    const QString said = format == 3 || m_pixelColor.alpha() == 0
+                             ? text
+                             : tr("%1 (%2)").arg(text, ColorVision::colorName(m_pixelColor));
     if (cycling) {
         const QString again = action(QStringLiteral("copyColor"))->shortcut().toString(QKeySequence::NativeText);
-        notify(tr("Copied %1  ·  %2 again for %3").arg(text, again, tr(kFormatNames[(format + 1) % kColorFormats])));
+        notify(tr("Copied %1  ·  %2 again for %3").arg(said, again, tr(kFormatNames[(format + 1) % kColorFormats])));
     } else {
-        notify(tr("Copied %1").arg(text));
+        notify(tr("Copied %1").arg(said));
     }
 }
 

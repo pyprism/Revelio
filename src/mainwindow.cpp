@@ -82,34 +82,6 @@ QList<MainWindow *> &windows() // most recently used first
     return list;
 }
 
-// Nearest named color (CSS/SVG names), weighted so that green differences count most.
-QString colorName(const QColor &color)
-{
-    static const QList<QPair<QString, QColor>> table = [] {
-        QList<QPair<QString, QColor>> list;
-        const QStringList names = QColor::colorNames();
-        for (const QString &name : names) {
-            const QColor c = QColor::fromString(name);
-            if (c.isValid())
-                list.append({name, c});
-        }
-        return list;
-    }();
-    QString best;
-    int bestDistance = INT_MAX;
-    for (const auto &entry : table) {
-        const int dr = color.red() - entry.second.red();
-        const int dg = color.green() - entry.second.green();
-        const int db = color.blue() - entry.second.blue();
-        const int distance = 3 * dr * dr + 4 * dg * dg + 2 * db * db;
-        if (distance < bestDistance) {
-            bestDistance = distance;
-            best = entry.first;
-        }
-    }
-    return best;
-}
-
 void trimHeap()
 {
 #if defined(Q_OS_MACOS)
@@ -236,6 +208,11 @@ MainWindow::~MainWindow()
 }
 
 QList<MainWindow *> MainWindow::openWindows()
+{
+    return windows();
+}
+
+QList<MainWindow *> MainWindow::all()
 {
     return windows();
 }
@@ -526,6 +503,7 @@ void MainWindow::createActions()
             [page] { page(-1); });
     view->addSeparator();
     createViewExtras(view, animation);
+    createColorVisionMenu(view);
 
     auto panel = [this, view](QDockWidget *dock, const QString &id, const QString &text,
                               const K &key) {
@@ -729,6 +707,7 @@ void MainWindow::applySettings()
     }
     action("colorManagement")->setChecked(managed);
     applyMemoryMode();
+    applyColorVision();
     Overlay::setAnimated(!m_powerSaving);
     if (!m_inSlideshow)
         m_view->setTransitions(browsingFade(), 120);
@@ -1080,6 +1059,8 @@ QString MainWindow::statusText() const
     QStringList parts;
     if (!m_playlist.isEmpty())
         parts << tr("%1 of %2").arg(m_playlist.index() + 1).arg(m_playlist.count());
+    if (const ColorVision::Hue hue = ColorVision::display().highlight; hue != ColorVision::Hue::None)
+        parts << tr("only %1").arg(ColorVision::hueName(hue));
     if (m_view->hasImage()) {
         if (m_view->pageCount() > 1)
             parts << tr("page %1/%2").arg(m_view->page() + 1).arg(m_view->pageCount());
@@ -1204,7 +1185,8 @@ void MainWindow::withFullImage(std::function<void(const QImage &)> use)
     const int page = m_view->page();
     QApplication::setOverrideCursor(Qt::BusyCursor);
     m_decodePool.start([this, path, page, use] {
-        const LoadResult result = ImageLoader::decode(path, QSize(), page, false);
+        LoadResult result = ImageLoader::decode(path, QSize(), page, false);
+        ImageLoader::attachDisplay(result); // shown as the rest is; used as the file is
         QMetaObject::invokeMethod(this, [this, result, use] {
             QApplication::restoreOverrideCursor();
             if (result.path != m_shownPath || !canActOnShownImage())
@@ -1215,7 +1197,7 @@ void MainWindow::withFullImage(std::function<void(const QImage &)> use)
                         .arg(result.error));
                 return;
             }
-            m_view->replacePixels(result.image);
+            m_view->replacePixels(result.image, result.display);
             use(m_view->renderedImage());
         }, Qt::QueuedConnection);
     });
@@ -1730,7 +1712,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 
 void MainWindow::showPixel(const QPoint &at, const QColor &color)
 {
-    showPixel(at, color, color.alpha() == 0 ? QStringLiteral("transparent") : colorName(color));
+    showPixel(at, color, color.alpha() == 0 ? tr("transparent") : ColorVision::colorName(color));
 }
 
 void MainWindow::step(void (Playlist::*move)())

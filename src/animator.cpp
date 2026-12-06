@@ -3,6 +3,8 @@
 
 #include "animator.h"
 
+#include "colorvision.h"
+
 #include <QImageReader>
 #include <QPointer>
 #include <QThreadPool>
@@ -74,7 +76,8 @@ public:
         m_index = m_reader->currentImageNumber() + 1;
         Animator *owner = m_owner;
         const int shown = qMax(0, m_reader->currentImageNumber());
-        QMetaObject::invokeMethod(owner, [owner, image, shown] { emit owner->frame(image, shown); },
+        const QImage display = ColorVision::forDisplay(image, ColorVision::display());
+        QMetaObject::invokeMethod(owner, [owner, image, display, shown] { emit owner->frame(image, display, shown); },
                                   Qt::QueuedConnection);
         // Stepping by hand leaves no pass from the start to add the delays up in: count
         // them now, once, after this frame is shown.
@@ -135,8 +138,9 @@ public:
         m_index = index + 1;
         m_inFlight = true;
         Animator *owner = m_owner;
-        QMetaObject::invokeMethod(owner, [this, owner, image, index, delay] {
-            emit owner->frame(image, index);
+        const QImage display = ColorVision::forDisplay(image, ColorVision::display()); // on this thread
+        QMetaObject::invokeMethod(owner, [this, owner, image, display, index, delay] {
+            emit owner->frame(image, display, index);
             // The owner's destructor joins this thread, so the worker is alive here.
             QMetaObject::invokeMethod(this, [this, delay] { taken(delay); }, Qt::QueuedConnection);
         }, Qt::QueuedConnection);

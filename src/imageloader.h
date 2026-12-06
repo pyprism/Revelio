@@ -37,6 +37,10 @@ struct LoadResult
     // The decoder's pixel format, when a reduced image was converted to one that is
     // quicker to paint and smaller (16-bit and floating point to 8-bit).
     QImage::Format sourceFormat = QImage::Format_Invalid;
+    // What the screen shows instead of `image` (ColorVision::forDisplay), null when the
+    // same, made under display version `displayVersion`.
+    QImage display;
+    quint64 displayVersion = 0;
 
     QSize size() const;
     bool isReduced() const;
@@ -62,6 +66,12 @@ public:
     // Reads the properties of a loaded picture on a thread of its own; delivers
     // metadataLoaded() unless a newer request comes first.
     void loadMetadata(const LoadResult &result);
+    // Makes the display copy of a picture on screen again, after the display transform
+    // changed; delivers displayMade() unless a newer request comes first.
+    void remakeDisplay(const QImage &image);
+
+    // Gives `result` its display copy for the current display transform (any thread).
+    static void attachDisplay(LoadResult &result);
     void cancel();
     void clearCache();
     void setCacheLimit(int megabytes);
@@ -91,6 +101,7 @@ public:
 signals:
     void loaded(const LoadResult &result);
     void metadataLoaded(const QString &path, const MetadataRows &rows);
+    void displayMade(qint64 imageKey, const QImage &display);
 
 private:
     // Identifies the file as it is now and the page; the bound is kept apart.
@@ -116,6 +127,10 @@ private:
     QThreadPool m_preloadPool; // preload()
     QThreadPool m_metadataPool;
     quint64 m_metadataGeneration = 0;
+    QThreadPool m_displayPool;
+    quint64 m_displayGeneration = 0;
+    // A cached result whose display copy is out of date: made again before delivery.
+    void deliverRedisplayed(LoadResult result, const QString &file, const QSize &bound, quint64 generation);
     QCache<QString, LoadResult> m_cache; // cost in KiB; GUI thread only
     QHash<QString, QList<QSize>> m_bounds; // file key -> bounds that may be in m_cache
     mutable QMutex m_runningMutex;

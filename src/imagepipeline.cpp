@@ -15,6 +15,8 @@ ImagePipeline::ImagePipeline(ImageView *view, const Playlist *playlist,
 {
     connect(&m_loader, &ImageLoader::loaded, this, &ImagePipeline::received);
     connect(&m_loader, &ImageLoader::metadataLoaded, this, &ImagePipeline::metadataLoaded);
+    connect(&m_loader, &ImageLoader::displayMade, m_view,
+            [view = m_view](qint64 key, const QImage &display) { view->setDisplayImage(display, key); });
     m_sharpenTimer.setSingleShot(true);
     m_sharpenTimer.setInterval(150);
     connect(&m_sharpenTimer, &QTimer::timeout, this, &ImagePipeline::loadSharper);
@@ -44,6 +46,13 @@ void ImagePipeline::showPage(int page)
     m_showing = true;
     m_sharpenTimer.stop();
     m_loader.load(m_shownPath(), decodeBound(), page);
+}
+
+void ImagePipeline::refreshDisplay()
+{
+    if (!m_view->image().isNull())
+        m_loader.remakeDisplay(m_view->image());
+    preloadNeighbors();
 }
 
 void ImagePipeline::cancel()

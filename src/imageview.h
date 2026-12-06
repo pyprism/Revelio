@@ -31,7 +31,11 @@ public:
 
     void setImage(const LoadResult &result);
     // Swaps in a sharper decode of the same image without moving the view.
-    void replacePixels(const QImage &image);
+    void replacePixels(const QImage &image, const QImage &display = QImage());
+    // What is painted in place of image(), for color vision (null: image() itself).
+    const QImage &displayImage() const { return m_display; }
+    // A display copy made for the image with this cache key; ignored if another is shown.
+    void setDisplayImage(const QImage &display, qint64 forImage);
     void clear(const QString &message = QString()); // releases all image data
 
     bool hasImage() const { return !m_image.isNull() || m_svg; }
@@ -160,6 +164,7 @@ private:
     QPointF center() const { return {width() / 2.0, height() / 2.0}; }
 
     QImage m_image;
+    QImage m_display; // m_image as shown, for color vision; null: m_image
     QString m_path;
     int m_page = 0;
     int m_pageCount = 1;
