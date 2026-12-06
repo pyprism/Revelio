@@ -34,6 +34,9 @@ struct LoadResult
     QString error;                     // empty on success
     QString profileName;               // embedded ICC profile, empty if none
     bool profileApplied = false;       // converted to sRGB for display
+    // The decoder's pixel format, when a reduced image was converted to one that is
+    // quicker to paint and smaller (16-bit and floating point to 8-bit).
+    QImage::Format sourceFormat = QImage::Format_Invalid;
 
     QSize size() const;
     bool isReduced() const;
@@ -41,8 +44,9 @@ struct LoadResult
 
 Q_DECLARE_METATYPE(LoadResult)
 
-// Decodes images on a single worker thread and keeps recent ones in a
-// byte-limited cache. Only the newest load() request is delivered. A decode at a
+// Decodes images on a worker thread and keeps recent ones in a byte-limited cache.
+// Preloads run on a second, lower-priority thread, so the picture asked for never
+// queues behind them. Only the newest load() request is delivered. A decode at a
 // larger bound stands in for a smaller one, and a request for a picture that is
 // being decoded waits for that decode instead of starting another.
 class ImageLoader : public QObject
@@ -52,13 +56,16 @@ public:
     explicit ImageLoader(QObject *parent = nullptr);
     ~ImageLoader() override;
 
-    // An empty bound decodes at full resolution.
-    void load(const QString &path, const QSize &bound = QSize(), int page = 0,
-              bool withMetadata = true);
+    // An empty bound decodes at full resolution. Results carry no metadata.
+    void load(const QString &path, const QSize &bound = QSize(), int page = 0);
     void preload(const QStringList &paths, const QSize &bound);
+    // Reads the properties of a loaded picture on a thread of its own; delivers
+    // metadataLoaded() unless a newer request comes first.
+    void loadMetadata(const LoadResult &result);
     void cancel();
     void clearCache();
     void setCacheLimit(int megabytes);
+    qint64 cacheLimit() const { return qint64(m_cache.maxCost()) * 1024; } // bytes
     int cachedCount() const { return m_cache.size(); }
 
     // When off, embedded color profiles are not applied (for checking an image
@@ -66,7 +73,7 @@ public:
     static void setColorManagement(bool enabled);
     static bool colorManagement();
 
-    // Metadata means reading the file again; re-decodes of the same file skip it.
+    // Metadata means reading the file again.
     static LoadResult decode(const QString &path, const QSize &bound = QSize(), int page = 0,
                              bool withMetadata = true);
 
@@ -77,6 +84,7 @@ public:
 
 signals:
     void loaded(const LoadResult &result);
+    void metadataLoaded(const QString &path, const MetadataRows &rows);
 
 private:
     // Identifies the file as it is now and the page; the bound is kept apart.
@@ -88,16 +96,18 @@ private:
     struct Running
     {
         QSize bound;
-        bool withMetadata = false;
         quint64 epoch = 0;
     };
     void started(const QString &file, const Running &running);
     bool finished(const QString &file, const QSize &bound);
     // Running, or queued as a preload.
-    bool isPending(const QString &file, const QSize &bound, bool withMetadata) const;
+    bool isPending(const QString &file, const QSize &bound) const;
     void deliver(const LoadResult &result, const QString &file, const QSize &bound, quint64 generation);
 
-    QThreadPool m_pool;
+    QThreadPool m_pool;        // load()
+    QThreadPool m_preloadPool; // preload()
+    QThreadPool m_metadataPool;
+    quint64 m_metadataGeneration = 0;
     QCache<QString, LoadResult> m_cache; // cost in KiB; GUI thread only
     QHash<QString, QList<QSize>> m_bounds; // file key -> bounds that may be in m_cache
     mutable QMutex m_runningMutex;

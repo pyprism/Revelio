@@ -3,6 +3,8 @@
 
 #include "metadata.h"
 
+#include "filefacts.h"
+
 #include <QColorSpace>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -23,6 +25,7 @@
 #ifdef REVELIO_HAVE_EXIV2
 #include <exiv2/exiv2.hpp>
 
+#include <mutex>
 #include <sstream>
 #endif
 
@@ -142,7 +145,18 @@ void initializeMetadata()
 {
 #ifdef REVELIO_HAVE_EXIV2
     Exiv2::LogMsg::setLevel(Exiv2::LogMsg::mute);
-    Exiv2::XmpParser::initialize();
+    // Several threads parse metadata at once (the loader, thumbnails, sorting). The XMP
+    // parser registers namespaces in shared tables, which is safe only behind a lock.
+    static std::recursive_mutex xmpMutex;
+    Exiv2::XmpParser::initialize(
+        [](void *data, bool lock) {
+            auto *mutex = static_cast<std::recursive_mutex *>(data);
+            if (lock)
+                mutex->lock();
+            else
+                mutex->unlock();
+        },
+        &xmpMutex);
 #endif
 }
 
@@ -174,16 +188,22 @@ MetadataRows readMetadata(const LoadResult &result)
 
     rows.append({tr("Megapixels"),
                  locale.toString(size.width() * double(size.height()) / 1e6, 'f', 1)});
-    rows.append({tr("Bits per pixel"), QString::number(result.image.depth())});
+    // The file's pixel format, from before any conversion for display.
+    const QPixelFormat pixels = result.sourceFormat != QImage::Format_Invalid
+                                    ? QImage::toPixelFormat(result.sourceFormat)
+                                    : result.image.pixelFormat();
+    rows.append({tr("Bits per pixel"), QString::number(pixels.bitsPerPixel())});
     {
-        const QImage &image = result.image;
         // Decided by the pixel format, not by looking at the pixels.
         int channels = 3;
-        if (image.pixelFormat().colorModel() == QPixelFormat::Grayscale)
+        if (pixels.colorModel() == QPixelFormat::Grayscale)
             channels = 1;
-        else if (image.pixelFormat().colorModel() == QPixelFormat::CMYK)
+        else if (pixels.colorModel() == QPixelFormat::CMYK)
             channels = 4;
-        if (image.hasAlphaChannel())
+        // A palette with transparency counts as alpha, which its pixel format does not say.
+        if (result.sourceFormat != QImage::Format_Invalid
+                ? pixels.alphaUsage() == QPixelFormat::UsesAlpha
+                : result.image.hasAlphaChannel())
             ++channels;
         rows.append({tr("Channels"), QString::number(channels)});
     }
@@ -280,7 +300,8 @@ QString copyMetadata(const QString &source, const QString &target, const QSize &
 #endif
 }
 
-ExifSummary readExifSummary(const QString &path)
+namespace {
+ExifSummary readExifSummaryFromFile(const QString &path)
 {
     ExifSummary summary;
 #ifdef REVELIO_HAVE_EXIV2
@@ -313,6 +334,13 @@ ExifSummary readExifSummary(const QString &path)
     Q_UNUSED(path)
 #endif
     return summary;
+}
+} // namespace
+
+ExifSummary readExifSummary(const QString &path)
+{
+    static FileFactCache<ExifSummary> summaries;
+    return summaries.value(path, [&path] { return readExifSummaryFromFile(path); });
 }
 
 std::optional<std::pair<double, double>> gpsPosition(const QString &path)

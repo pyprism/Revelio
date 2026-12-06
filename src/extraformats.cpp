@@ -3,6 +3,8 @@
 
 #include "extraformats.h"
 
+#include "filefacts.h"
+
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
@@ -844,9 +846,17 @@ QImage ExtraFormats::loadAny(const QString &path, int maxSide, QString *error)
 
 QSize ExtraFormats::pictureSize(const QString &path)
 {
-    if (isExtra(path))
-        return size(path);
-    return QImageReader(path).size(); // reads the header only
+    static FileFactCache<QSize> sizes;
+    return sizes.value(path, [&path] {
+        if (isExtra(path))
+            return size(path);
+        QImageReader reader(path); // reads the header only
+        const QSize stored = reader.size();
+        // Upright, as it is shown: a portrait photo stored on its side is portrait.
+        return stored.isValid() && (reader.transformation() & QImageIOHandler::TransformationRotate90)
+                   ? stored.transposed()
+                   : stored;
+    });
 }
 
 QString ExtraFormats::describe()

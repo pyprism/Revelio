@@ -278,6 +278,49 @@ private slots:
         QCOMPARE(decodeCount(files.at(1)), 1);
     }
 
+    // Jumping to a picture that is not a neighbor while a neighbor's preload runs: the
+    // picture asked for must not wait for the preload.
+    void jumpDuringPreload()
+    {
+        QTemporaryDir dir;
+        const QStringList files = pictureFolder(dir, 8);
+        MainWindow window;
+        const ReleaseOnExit releaseFirst; // destroyed before the window
+        window.resize(1200, 800);
+        window.show();
+        holdNextDecode(files.at(4));
+        window.open({files.at(3)});
+        auto *view = window.findChild<ImageView *>();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(3), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(decodeRunning(files.at(4)), 15000); // the preload, held
+        QElapsedTimer timer;
+        timer.start();
+        window.findChild<QAction *>("first")->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(0), 5000);
+        qInfo("first image while a neighbor's preload runs: %lld ms", timer.elapsed());
+        QVERIFY(decodeRunning(files.at(4))); // still held
+    }
+
+    // Preloading reaches two pictures ahead in the direction of travel, and one behind.
+    void preloadFollowsTravel()
+    {
+        QTemporaryDir dir;
+        const QStringList files = pictureFolder(dir, 10);
+        MainWindow window;
+        window.resize(1200, 800);
+        window.show();
+        window.open({files.at(5)});
+        auto *view = window.findChild<ImageView *>();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(5), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(decodeCount(files.at(7), true) > 0, 15000); // forward at first
+        QTRY_VERIFY_WITH_TIMEOUT(decodeCount(files.at(4), true) > 0, 15000);
+        QCOMPARE(decodeCount(files.at(3)), 0);
+        window.findChild<QAction *>("previous")->trigger();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(4), 15000);
+        QTRY_VERIFY_WITH_TIMEOUT(decodeCount(files.at(2), true) > 0, 15000); // backward now
+        QCOMPARE(decodeCount(files.at(8)), 0);
+    }
+
     // A file opened in a folder whose scan ends after the picture is on screen.
     void preloadAfterScan()
     {
@@ -498,6 +541,9 @@ private slots:
         QStringList copy = files;
         Playlist::sort(copy, SortKey::Dimensions, false);
         qInfo("sort by dimensions: %lld ms", timer.elapsed());
+        timer.restart();
+        Playlist::sort(copy, SortKey::Dimensions, true);
+        qInfo("sort by dimensions again, as a rescan does: %lld ms", timer.elapsed());
         timer.restart();
         const auto similar = Duplicates::similar(files.mid(6), 6);
         qInfo("compare 300 small images: %lld ms (%lld groups)", timer.elapsed(), qint64(similar.size()));

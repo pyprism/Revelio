@@ -160,6 +160,11 @@ MainWindow::MainWindow(QWidget *parent)
     restoreState(settings.value("window/state").toByteArray());
 
     connect(&m_loader, &ImageLoader::loaded, this, &MainWindow::imageLoaded);
+    connect(&m_loader, &ImageLoader::metadataLoaded, this,
+            [this](const QString &path, const MetadataRows &rows) {
+                if (path == m_shownPath)
+                    fillInformation(rows);
+            });
     connect(m_view, &ImageView::zoomChanged, this, &MainWindow::updateViewStatus);
     connect(m_view, &ImageView::frameChanged, this, &MainWindow::updateViewStatus);
     connect(m_view, &ImageView::selectionChanged, this, [this] {
@@ -993,10 +998,8 @@ void MainWindow::loadSharper()
         m_view->rearmFullResolution(); // sharp enough after all, for now
         return;
     }
-    const QSize bound = sharperBound();
     m_loadingFull = true;
-    // A decode at a bound is kept for later (it needs the metadata for that); a full one is not.
-    m_loader.load(m_shownPath, bound, m_view->page(), !bound.isEmpty());
+    m_loader.load(m_shownPath, sharperBound(), m_view->page());
 }
 
 void MainWindow::showCurrent()
@@ -1011,6 +1014,7 @@ void MainWindow::showCurrent()
     m_shownPath = path;
     m_loadingFull = false;
     m_sharpenTimer.stop();
+    m_informationSource.reset();
     watchShownFile();
     // Free the previous image first, unless its view settings are to be kept, or it is to
     // fade into the next one (then a slow load shows it with the busy line).
@@ -1033,6 +1037,7 @@ void MainWindow::showEmpty(const QString &message)
     stopSlideshow();
     m_loader.cancel();
     m_shownPath.clear();
+    m_informationSource.reset();
     watchShownFile();
     m_view->clear(message);
     m_metadata->clear();
@@ -1073,7 +1078,8 @@ void MainWindow::imageLoaded(const LoadResult &result)
     m_view->setImage(result);
     if (m_view->property("slideshow").toBool() && QSettings().value("slideshow/name").toBool())
         m_view->setOverlay(QFileInfo(result.path).fileName());
-    fillInformation(result.metadata);
+    m_informationSource = result;
+    loadInformation();
     if (result.path != m_pixelPath)
         showPixel(QPoint(), QColor(), QString()); // another image: the old pixel means nothing
     updateStatus();
@@ -1081,17 +1087,31 @@ void MainWindow::imageLoaded(const LoadResult &result)
     preloadNeighbors();
 }
 
+// Reads the shown picture's properties once the Information panel is open to show them.
+void MainWindow::loadInformation()
+{
+    if (!m_informationSource || !m_metadataDock->isVisible())
+        return;
+    m_loader.loadMetadata(*m_informationSource);
+    m_informationSource.reset();
+}
+
 void MainWindow::preloadNeighbors()
 {
     if (!m_preload)
         return;
+    // In the order they are decoded: the next one, the one after it in the direction of
+    // travel when the cache holds that many pictures this size, and the one behind.
+    const QSize bound = decodeBound();
+    const qint64 bytes = qint64(bound.width()) * bound.height() * 4;
+    const bool twoAhead = bytes * 5 <= m_loader.cacheLimit();
     QStringList neighbors;
-    for (const int delta : {1, -1}) {
-        const QString path = m_playlist.peek(delta);
+    for (const int delta : {m_travel, twoAhead ? 2 * m_travel : 0, -m_travel}) {
+        const QString path = delta != 0 ? m_playlist.peek(delta) : QString();
         if (!path.isEmpty() && path != m_shownPath && !neighbors.contains(path))
             neighbors << path;
     }
-    m_loader.preload(neighbors, decodeBound());
+    m_loader.preload(neighbors, bound);
 }
 
 void MainWindow::updateStatus()
@@ -1626,6 +1646,7 @@ void MainWindow::slideshowStep()
         return;
     } else {
         m_playlist.next();
+        m_travel = 1;
     }
     showCurrent();
 }
@@ -1773,6 +1794,8 @@ void MainWindow::step(void (Playlist::*move)())
 {
     // Unreadable files are skipped in the direction of travel.
     m_stepDirection = move == &Playlist::next ? 1 : move == &Playlist::previous ? -1 : 0;
+    if (m_stepDirection != 0)
+        m_travel = m_stepDirection;
     m_skipped = 0;
     (m_playlist.*move)();
     showCurrent();

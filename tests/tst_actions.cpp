@@ -420,6 +420,7 @@ private slots:
     void searchesMetadata()
     {
         openFolder();
+        trigger("information");
         auto *panel = m_window->findChild<QDockWidget *>(QStringLiteral("metadata"));
         auto *tree = panel->findChild<QTreeWidget *>();
         // Rows grouped in sections: File first.

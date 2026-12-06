@@ -423,6 +423,35 @@ private slots:
 
     // ------------------------------------------------------------ panels
 
+    void informationIsReadOnlyForAnOpenPanel()
+    {
+        MainWindow window;
+        window.show();
+        openFolder(window);
+        auto *panel = window.findChild<QDockWidget *>(QStringLiteral("metadata"));
+        auto *tree = panel->findChild<QTreeWidget *>();
+        const auto shownName = [&] {
+            return tree->topLevelItemCount() > 0 && tree->topLevelItem(0)->childCount() > 0
+                       ? tree->topLevelItem(0)->child(0)->text(1)
+                       : QString();
+        };
+        if (panel->isVisible()) // kept open from an earlier test
+            action(window, QStringLiteral("information"))->trigger();
+        QTRY_VERIFY(!panel->isVisible());
+        action(window, QStringLiteral("next"))->trigger();
+        QTRY_COMPARE(status(window).left(6), QStringLiteral("2 of 3"));
+        QTRY_VERIFY(view(window)->path().endsWith(QStringLiteral("b.png")));
+        QTest::qWait(100);
+        QCOMPARE(tree->topLevelItemCount(), 0); // closed: nothing read
+        // Opening the panel reads the picture on screen.
+        action(window, QStringLiteral("information"))->trigger();
+        QTRY_COMPARE(shownName(), QStringLiteral("b.png"));
+        // Open, it follows each picture.
+        action(window, QStringLiteral("next"))->trigger();
+        QTRY_COMPARE(shownName(), QFileInfo(view(window)->path()).fileName());
+        QVERIFY(shownName() != QStringLiteral("b.png"));
+    }
+
     void informationComesInSections()
     {
         MainWindow window;

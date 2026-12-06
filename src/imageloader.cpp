@@ -122,6 +122,28 @@ QImage oriented(const QImage &source, QImageIOHandler::Transformations orientati
     return result;
 }
 
+// A reduced image is only ever painted, never saved, so 8 bits a channel is all it
+// needs. Full-size images keep their depth: edits are saved from them.
+void toDisplayFormat(LoadResult &result)
+{
+    QImage &image = result.image;
+    switch (image.format()) {
+    case QImage::Format_Invalid:
+    case QImage::Format_RGB32:
+    case QImage::Format_ARGB32:
+    case QImage::Format_ARGB32_Premultiplied:
+    case QImage::Format_Grayscale8:
+        return;
+    default:
+        break;
+    }
+    if (!result.isReduced())
+        return;
+    result.sourceFormat = image.format();
+    image = image.convertToFormat(image.hasAlphaChannel() ? QImage::Format_ARGB32_Premultiplied
+                                                          : QImage::Format_RGB32);
+}
+
 } // namespace
 
 QSize LoadResult::size() const
@@ -141,20 +163,31 @@ ImageLoader::ImageLoader(QObject *parent)
     , m_cache(192 * 1024)
 {
     qRegisterMetaType<LoadResult>();
+    qRegisterMetaType<MetadataRows>();
     m_pool.setMaxThreadCount(1);
+    m_preloadPool.setMaxThreadCount(1);
+    m_preloadPool.setThreadPriority(QThread::LowPriority);
+    m_metadataPool.setMaxThreadCount(1);
 }
 
 ImageLoader::~ImageLoader()
 {
     cancel();
+    ++m_metadataGeneration;
+    m_metadataPool.clear();
     m_pool.waitForDone();
+    m_preloadPool.waitForDone();
+    m_metadataPool.waitForDone();
 }
 
 void ImageLoader::cancel()
 {
     ++m_generation;
     m_awaitFile.clear();
-    m_pool.clear(); // drop queued requests; a running decode is discarded on arrival
+    // Drop queued requests; a running decode is discarded on arrival. The caller
+    // preloads again for wherever it has moved to.
+    m_pool.clear();
+    m_preloadPool.clear();
     const QMutexLocker locker(&m_runningMutex);
     m_queued.clear();
 }
@@ -251,13 +284,13 @@ bool ImageLoader::finished(const QString &file, const QSize &bound)
     return m_awaitFile == file && covers(bound, m_awaitBound);
 }
 
-bool ImageLoader::isPending(const QString &file, const QSize &bound, bool withMetadata) const
+bool ImageLoader::isPending(const QString &file, const QSize &bound) const
 {
     const QMutexLocker locker(&m_runningMutex);
     if (const auto queued = m_queued.constFind(file); queued != m_queued.cend() && covers(*queued, bound))
         return true;
     for (auto it = m_running.constFind(file); it != m_running.cend() && it.key() == file; ++it) {
-        if (covers(it->bound, bound) && (it->withMetadata || !withMetadata) && it->epoch == m_epoch)
+        if (covers(it->bound, bound) && it->epoch == m_epoch)
             return true;
     }
     return false;
@@ -273,7 +306,7 @@ void ImageLoader::deliver(const LoadResult &result, const QString &file, const Q
     }
 }
 
-void ImageLoader::load(const QString &path, const QSize &bound, int page, bool withMetadata)
+void ImageLoader::load(const QString &path, const QSize &bound, int page)
 {
     cancel();
     const quint64 generation = m_generation;
@@ -290,22 +323,21 @@ void ImageLoader::load(const QString &path, const QSize &bound, int page, bool w
     }
 
     // The worker is decoding this picture already (a preload, usually): wait for it.
-    if (isPending(file, bound, withMetadata)) { // cancel() has dropped what was queued
+    if (isPending(file, bound)) { // cancel() has dropped what was queued
         m_awaitFile = file;
         m_awaitBound = bound;
         return;
     }
 
-    m_pool.start([this, path, bound, page, file, generation, epoch, withMetadata] {
-        started(file, {bound, withMetadata, epoch});
-        const LoadResult result = decode(path, bound, page, withMetadata);
-        QMetaObject::invokeMethod(this, [this, result, file, bound, generation, epoch, withMetadata] {
-            // A result without metadata must not later stand in for a complete one.
-            if (epoch == m_epoch && withMetadata)
+    m_pool.start([this, path, bound, page, file, generation, epoch] {
+        started(file, {bound, epoch});
+        const LoadResult result = decode(path, bound, page, false);
+        QMetaObject::invokeMethod(this, [this, result, file, bound, generation, epoch] {
+            if (epoch == m_epoch)
                 store(file, bound, result);
             deliver(result, file, bound, generation);
         }, Qt::QueuedConnection);
-    }, 1);
+    });
 }
 
 void ImageLoader::preload(const QStringList &paths, const QSize &bound)
@@ -313,23 +345,36 @@ void ImageLoader::preload(const QStringList &paths, const QSize &bound)
     const quint64 epoch = m_epoch;
     for (const QString &path : paths) {
         const QString file = fileKey(path, 0);
-        if (cached(file, bound) || isPending(file, bound, true))
+        if (cached(file, bound) || isPending(file, bound))
             continue;
         {
             const QMutexLocker locker(&m_runningMutex);
             m_queued.insert(file, bound);
         }
-        m_pool.start([this, path, bound, file, epoch] {
-            started(file, {bound, true, epoch});
-            const LoadResult result = decode(path, bound, 0);
+        m_preloadPool.start([this, path, bound, file, epoch] {
+            started(file, {bound, epoch});
+            const LoadResult result = decode(path, bound, 0, false);
             QMetaObject::invokeMethod(this, [this, result, file, bound, epoch] {
                 if (epoch == m_epoch)
                     store(file, bound, result);
                 // Preloads carry no generation of their own: only a waiting load() takes them.
                 deliver(result, file, bound, quint64(-1));
             }, Qt::QueuedConnection);
-        }, 0);
+        });
     }
+}
+
+void ImageLoader::loadMetadata(const LoadResult &result)
+{
+    const quint64 generation = ++m_metadataGeneration;
+    m_metadataPool.clear();
+    m_metadataPool.start([this, result, generation] {
+        const MetadataRows rows = readMetadata(result);
+        QMetaObject::invokeMethod(this, [this, path = result.path, rows, generation] {
+            if (generation == m_metadataGeneration)
+                emit metadataLoaded(path, rows);
+        }, Qt::QueuedConnection);
+    });
 }
 
 LoadResult ImageLoader::decode(const QString &path, const QSize &bound, int page, bool withMetadata)
@@ -354,12 +399,12 @@ LoadResult ImageLoader::decode(const QString &path, const QSize &bound, int page
     const QFileInfo info(path);
     if (!info.exists()) {
         result.error = tr("File not found.");
-        result.metadata = readMetadata(result);
+        result.metadata = withMetadata ? readMetadata(result) : MetadataRows();
         return result;
     }
     if (!info.isFile() || !info.isReadable()) {
         result.error = tr("File cannot be read.");
-        result.metadata = readMetadata(result);
+        result.metadata = withMetadata ? readMetadata(result) : MetadataRows();
         return result;
     }
 
@@ -374,6 +419,7 @@ LoadResult ImageLoader::decode(const QString &path, const QSize &bound, int page
         } else {
             result.image = image;
             result.fullSize = full.isValid() ? full : image.size();
+            toDisplayFormat(result);
         }
         result.metadata = withMetadata ? readMetadata(result) : MetadataRows();
         return result;
@@ -393,7 +439,7 @@ LoadResult ImageLoader::decode(const QString &path, const QSize &bound, int page
                 renderer->moveToThread(QCoreApplication::instance()->thread());
             result.svg = std::move(renderer);
         }
-        result.metadata = readMetadata(result);
+        result.metadata = withMetadata ? readMetadata(result) : MetadataRows();
         return result;
     }
 
@@ -453,6 +499,7 @@ LoadResult ImageLoader::decode(const QString &path, const QSize &bound, int page
                 result.profileApplied = true;
             }
         }
+        toDisplayFormat(result);
     }
     if (withMetadata)
         result.metadata = readMetadata(result);

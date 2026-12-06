@@ -164,6 +164,7 @@ private:
     void escape();            // Esc closes the topmost thing
     // The Information panel: its sections, the search over them, a row's action.
     void fillInformation(const MetadataRows &rows);
+    void loadInformation();
     void filterInformation(const QString &text);
     void activateProperty(QTreeWidgetItem *item);
     // File List thumbnails, made for the rows in sight.
@@ -282,6 +283,8 @@ private:
     QString m_directory; // folder being browsed; empty for an explicit file list
     QString m_shownPath;
     bool m_loadingFull = false; // a sharper decode of the shown image, at a larger bound or full size
+    // The shown picture, until the Information panel has asked for its properties.
+    std::optional<LoadResult> m_informationSource;
     QTimer m_sharpenTimer;      // a resize comes in many steps: decode once it settles
     bool m_preload = true;
     bool m_fitForThisRun = false; // until a fit mode is chosen by hand
@@ -302,6 +305,7 @@ private:
     bool m_updatingList = false;
     ImageFilter m_imageFilter;
     int m_stepDirection = 0;        // direction of the last Next/Previous, for skipping
+    int m_travel = 1;               // the same, kept: preloading leans that way
     int m_skipped = 0;
     QString m_selectAfterScan;
     QString m_previousPath;         // the image shown before this one

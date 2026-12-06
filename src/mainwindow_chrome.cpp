@@ -199,7 +199,10 @@ void MainWindow::createChrome()
         }
     }
     // The pixel readout belongs to close inspection: the Information panel or the loupe.
-    connect(m_metadataDock, &QDockWidget::visibilityChanged, this, [this] { updateChrome(); });
+    connect(m_metadataDock, &QDockWidget::visibilityChanged, this, [this] {
+        loadInformation();
+        updateChrome();
+    });
     if (QAction *loupe = findChild<QAction *>(QStringLiteral("loupe")))
         connect(loupe, &QAction::toggled, this, [this] { updateChrome(); });
 

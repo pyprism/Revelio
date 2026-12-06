@@ -729,6 +729,35 @@ private slots:
 #endif
     }
 
+    // A 16-bit picture reduced for the screen is held at 8 bits a channel; at full size,
+    // which is what edits are saved from, it keeps its depth. Either way the Information
+    // panel describes the file.
+    void reducedSixteenBitIsHeldAtEightBits()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("deep.png");
+        QImage deep(400, 300, QImage::Format_RGBA64);
+        deep.fill(QColor::fromRgba64(40000, 20000, 10000, 65535));
+        QVERIFY(deep.save(path));
+        const auto row = [](const LoadResult &result, const QString &label) {
+            for (const auto &[key, value] : readMetadata(result)) {
+                if (key == label)
+                    return value;
+            }
+            return QString();
+        };
+
+        const LoadResult reduced = ImageLoader::decode(path, QSize(100, 100), 0, false);
+        QVERIFY(reduced.isReduced());
+        QVERIFY2(reduced.image.depth() == 32, qPrintable(QString::number(reduced.image.format())));
+        QCOMPARE(row(reduced, "Bits per pixel"), QStringLiteral("64"));
+        QCOMPARE(row(reduced, "Channels"), QStringLiteral("4"));
+
+        const LoadResult full = ImageLoader::decode(path, QSize(), 0, false);
+        QCOMPARE(full.image.depth(), 64);
+        QCOMPARE(row(full, "Bits per pixel"), QStringLiteral("64"));
+    }
+
     // The system scales to a longest side; that side must come from the bound's shape.
     void theSystemStaysWithinTheBound()
     {

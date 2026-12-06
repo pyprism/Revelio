@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Ashutosh Das
 
+#include "extraformats.h"
+#include "filefacts.h"
 #include "imageloader.h"
 #include "imageview.h"
 #include "metadata.h"
@@ -49,6 +51,35 @@ private slots:
         write(dir.filePath("b.png"), "x");
         const QStringList files = Playlist::scanDirectory(dir.path(), SortKey::Size, false);
         QCOMPARE(files, QStringList({dir.filePath("b.png"), dir.filePath("a.png")}));
+    }
+
+    // Sorting by dimensions reads each file once; a rescan of unchanged files reads none.
+    void sortingRemembersWhatItRead()
+    {
+        QTemporaryDir dir;
+        for (const int width : {30, 10, 20})
+            QVERIFY(QImage(width, 5, QImage::Format_RGB32).save(dir.filePath(QStringLiteral("w%1.png").arg(width))));
+        const int before = FileFacts::reads;
+        QStringList files = Playlist::scanDirectory(dir.path(), SortKey::Dimensions, false);
+        QCOMPARE(files.first(), dir.filePath("w10.png"));
+        QCOMPARE(FileFacts::reads - before, 3);
+        files = Playlist::scanDirectory(dir.path(), SortKey::Dimensions, false);
+        QCOMPARE(FileFacts::reads - before, 3);
+        // A changed file is read again.
+        QVERIFY(QImage(5, 5, QImage::Format_RGB32).save(dir.filePath("w30.png")));
+        files = Playlist::scanDirectory(dir.path(), SortKey::Dimensions, false);
+        QCOMPARE(FileFacts::reads - before, 4);
+        QCOMPARE(files.first(), dir.filePath("w30.png"));
+    }
+
+    // Dimensions are those of the picture as shown: a photo stored on its side is upright.
+    void dimensionsAreUpright()
+    {
+        const QString path = data("orientation6.jpg");
+        const QSize stored = QImageReader(path).size();
+        QVERIFY(stored.width() != stored.height());
+        QCOMPARE(ExtraFormats::pictureSize(path), stored.transposed());
+        QCOMPARE(ExtraFormats::pictureSize(path), ImageLoader::decode(path).image.size());
     }
 
     void navigationWrapsAndRemoves()

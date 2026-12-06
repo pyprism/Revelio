@@ -24,6 +24,7 @@ qt_add_library(revelio_core STATIC
     src/extraformats.cpp src/extraformats.h
     src/extraformats_libs.cpp
     src/extraformats_system.cpp
+    src/filefacts.h
     src/fileops.cpp src/fileops.h
     src/tools.cpp src/tools.h
     src/imagefilter.cpp src/imagefilter.h
