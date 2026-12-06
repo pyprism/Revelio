@@ -44,7 +44,7 @@ QPixmap panel(const QList<std::pair<Type, double>> &plates, const Matrix &correc
         const auto &[axis, contrast] = plates.at(i);
         const int shape = int((seed + quint32(i) * 7) % kPlateShapes);
         const QImage plain = plate(axis, contrast, shape, QSize(side, side), seed * 31 + quint32(i));
-        const QImage shown = forDisplay(plain, Display{correction, Hue::None});
+        const QImage shown = forDisplay(plain, ColorVision::Display{correction, Hue::None});
         painter.drawImage(i * (side + int(8 * dpr)), 0, shown.isNull() ? plain : shown);
     }
     painter.end();
@@ -275,6 +275,6 @@ void ColorVisionDialog::updatePreview()
     if (!show)
         return;
     m_before->setPixmap(QPixmap::fromImage(m_sample));
-    const QImage corrected = forDisplay(m_sample, Display{correction(m_type, m_amount), Hue::None});
+    const QImage corrected = forDisplay(m_sample, ColorVision::Display{correction(m_type, m_amount), Hue::None});
     m_after->setPixmap(QPixmap::fromImage(corrected.isNull() ? m_sample : corrected));
 }

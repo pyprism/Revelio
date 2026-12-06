@@ -173,18 +173,18 @@ private slots:
         image.setPixel(2, 0, qPremultiply(qRgba(220, 30, 30, 128)));
         image.setPixel(3, 0, qRgb(128, 128, 128));  // gray
 
-        QVERIFY(forDisplay(image, Display()).isNull()); // nothing to do
+        QVERIFY(forDisplay(image, ColorVision::Display()).isNull()); // nothing to do
         QImage gray(2, 2, QImage::Format_Grayscale8);
         gray.fill(90);
-        QVERIFY(forDisplay(gray, Display{correction(Type::Deutan, 1.0), Hue::None}).isNull());
+        QVERIFY(forDisplay(gray, ColorVision::Display{correction(Type::Deutan, 1.0), Hue::None}).isNull());
 
-        const QImage corrected = forDisplay(image, Display{correction(Type::Deutan, 1.0), Hue::None});
+        const QImage corrected = forDisplay(image, ColorVision::Display{correction(Type::Deutan, 1.0), Hue::None});
         QCOMPARE(corrected.size(), image.size());
         QVERIFY(corrected.pixel(0, 0) != image.pixel(0, 0));
         QCOMPARE(qAlpha(corrected.pixel(2, 0)), 128);
         QCOMPARE(corrected.pixelColor(3, 0), QColor(128, 128, 128));
 
-        Display reds;
+        ColorVision::Display reds;
         reds.highlight = Hue::Red;
         const QImage highlighted = forDisplay(image, reds);
         QCOMPARE(highlighted.pixel(0, 0), image.pixel(0, 0)); // a red keeps its color
@@ -220,8 +220,8 @@ private slots:
             for (int x = 0; x < image.width(); ++x)
                 line[x] = random.generate() | 0xff000000u;
         }
-        const Display corrected{correction(Type::Deutan, 0.8), Hue::None};
-        Display both = corrected;
+        const ColorVision::Display corrected{correction(Type::Deutan, 0.8), Hue::None};
+        ColorVision::Display both = corrected;
         both.highlight = Hue::Green;
         forDisplay(image, both); // builds the hue table once
         for (const auto &[what, display] : {std::pair{"correction", corrected}, std::pair{"correction and highlight", both}}) {
