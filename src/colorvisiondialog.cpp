@@ -61,7 +61,9 @@ QToolButton *tile(const QString &name, const QString &label, const QPixmap &pict
     button->setIcon(QIcon(picture));
     button->setIconSize(picture.deviceIndependentSize().toSize());
     button->setText(label);
-    button->setAutoRaise(true);
+    button->setToolTip(QObject::tr("Panel %1").arg(label));
+    // A frame of its own, so that it is clear which plates belong together.
+    button->setAutoRaise(false);
     return button;
 }
 
@@ -74,10 +76,16 @@ QLabel *wrapped(const QString &text)
 
 } // namespace
 
-ColorVisionDialog::ColorVisionDialog(const QImage &sample, QWidget *parent)
+ColorVisionDialog::ColorVisionDialog(const QImage &sample, const QString &toggleKey, QWidget *parent)
     : QDialog(parent)
-    , m_sample(sample.isNull() ? QImage() : sample.scaled(280, 200, Qt::KeepAspectRatio, Qt::SmoothTransformation))
+    , m_toggleKey(toggleKey)
 {
+    // Sharp on any screen: the preview is made in device pixels.
+    const qreal dpr = devicePixelRatioF();
+    if (!sample.isNull()) {
+        m_sample = sample.scaled(QSize(280, 200) * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        m_sample.setDevicePixelRatio(dpr);
+    }
     setWindowTitle(tr("Tune for My Color Vision"));
     m_pages = new QStackedWidget;
     m_pages->addWidget(introPage());
@@ -169,14 +177,21 @@ QWidget *ColorVisionDialog::resultPage()
     m_summary = wrapped(QString());
     m_summary->setObjectName(QStringLiteral("summary"));
     layout->addWidget(m_summary);
-    auto *previews = new QHBoxLayout;
+    m_previews = new QWidget;
+    auto *previews = new QGridLayout(m_previews);
+    previews->setContentsMargins(0, 0, 0, 0);
     m_before = new QLabel;
     m_after = new QLabel;
     for (QLabel *label : {m_before, m_after}) {
         label->setAlignment(Qt::AlignCenter);
-        previews->addWidget(label);
+        previews->addWidget(label, 0, label == m_before ? 0 : 1);
     }
-    layout->addLayout(previews);
+    for (const auto &[column, text] : {std::pair{0, tr("As it is")}, std::pair{1, tr("Corrected")}}) {
+        auto *caption = new QLabel(text);
+        caption->setAlignment(Qt::AlignCenter);
+        previews->addWidget(caption, 1, column);
+    }
+    layout->addWidget(m_previews);
     m_strengthRow = new QWidget;
     auto *strength = new QHBoxLayout(m_strengthRow);
     strength->setContentsMargins(0, 0, 0, 0);
@@ -241,10 +256,10 @@ void ColorVisionDialog::showResult()
                                  "Colors are shown as they are. You can tune again at any time from "
                                  "View &gt; Color Vision.</p>")
                             : tr("<h3>Your correction: %1</h3><p>Colors are adjusted so that the ones "
-                                 "you might confuse look different. Press D to turn it off or on; "
+                                 "you might confuse look different. Press %2 to turn it off or on; "
                                  "the color names in the status bar always describe the original "
                                  "colors.</p>")
-                                  .arg(typeName(m_type)));
+                                  .arg(typeName(m_type), m_toggleKey.toHtmlEscaped()));
     {
         const QSignalBlocker blocker(m_slider);
         m_slider->setValue(qRound(m_amount * 100));
@@ -256,13 +271,10 @@ void ColorVisionDialog::showResult()
 void ColorVisionDialog::updatePreview()
 {
     const bool show = m_type != Type::None && !m_sample.isNull();
-    m_before->setVisible(show);
-    m_after->setVisible(show);
+    m_previews->setVisible(show);
     if (!show)
         return;
     m_before->setPixmap(QPixmap::fromImage(m_sample));
-    m_before->setToolTip(tr("As it is"));
     const QImage corrected = forDisplay(m_sample, Display{correction(m_type, m_amount), Hue::None});
     m_after->setPixmap(QPixmap::fromImage(corrected.isNull() ? m_sample : corrected));
-    m_after->setToolTip(tr("Corrected"));
 }

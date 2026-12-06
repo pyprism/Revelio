@@ -195,6 +195,7 @@ private:
     void syncColorVisionActions();
     void setHighlight(ColorVision::Hue hue);
     void tuneColorVision();
+    QString keyOf(const QString &id) const;
     void createBrowseExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu *go, QMenu *favorites,
                             QMenu *tools);
     void createBatchExtras(QMenu *file, QMenu *edit, QMenu *tools);

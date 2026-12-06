@@ -6,6 +6,7 @@
 #include "ui/theme.h"
 
 #include "animator.h"
+#include "colorvision.h"
 
 #include <QImageReader>
 #include <QKeyEvent>
@@ -190,6 +191,7 @@ void ImageView::clear(const QString &message)
     m_animator = nullptr;
     m_image = QImage();
     m_display = QImage();
+    m_svgShown = QImage();
     m_clipMask = QImage();
     m_selection = QRectF();
     m_selecting = false;
@@ -733,9 +735,34 @@ void ImageView::paintEvent(QPaintEvent *)
     painter.setRenderHint(QPainter::SmoothPixmapTransform, zoom() < 1.0 || reduced);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setTransform(transform, true);
-    if (m_svg)
+    if (m_svg && ColorVision::display().isNone()) {
         m_svg->render(&painter, full);
-    else if (!m_image.isNull())
+    } else if (m_svg) {
+        // Drawn as on screen, then shown through the color vision transform. Made again
+        // only when the view or the transform changes, not on every paint.
+        painter.resetTransform();
+        const QRect area = transform.mapRect(full).toAlignedRect().intersected(rect());
+        const quint64 version = ColorVision::displayVersion();
+        if (m_svgShown.isNull() || m_svgArea != area || m_svgTransform != transform || m_svgVersion != version) {
+            const qreal dpr = devicePixelRatioF();
+            QImage drawn((QSizeF(area.size()) * dpr).toSize(), QImage::Format_ARGB32_Premultiplied);
+            drawn.setDevicePixelRatio(dpr);
+            drawn.fill(Qt::transparent);
+            if (!drawn.isNull()) {
+                QPainter inner(&drawn);
+                inner.setRenderHint(QPainter::Antialiasing);
+                inner.translate(-area.topLeft());
+                inner.setTransform(transform, true);
+                m_svg->render(&inner, full);
+            }
+            const QImage shown = ColorVision::forDisplay(drawn, ColorVision::display());
+            m_svgShown = shown.isNull() ? drawn : shown;
+            m_svgArea = area;
+            m_svgTransform = transform;
+            m_svgVersion = version;
+        }
+        painter.drawImage(area.topLeft(), m_svgShown);
+    } else if (!m_image.isNull())
         painter.drawImage(full, m_display.isNull() ? m_image : m_display);
     painter.restore();
 

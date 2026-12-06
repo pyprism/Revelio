@@ -10,6 +10,7 @@
 #include <QMutex>
 #include <QObject>
 #include <QPair>
+#include <QSet>
 #include <QSize>
 #include <QString>
 #include <QThreadPool>
@@ -131,6 +132,9 @@ private:
     quint64 m_displayGeneration = 0;
     // A cached result whose display copy is out of date: made again before delivery.
     void deliverRedisplayed(LoadResult result, const QString &file, const QSize &bound, quint64 generation);
+    // Puts a new display copy into the cached entry it was made for, at its new cost.
+    void updateCachedDisplay(const QString &file, const LoadResult &result);
+    QSet<QString> m_redisplaying; // file keys whose display copy is being made again
     QCache<QString, LoadResult> m_cache; // cost in KiB; GUI thread only
     QHash<QString, QList<QSize>> m_bounds; // file key -> bounds that may be in m_cache
     mutable QMutex m_runningMutex;

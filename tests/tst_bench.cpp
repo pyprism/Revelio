@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Ashutosh Das
 
+#include "colorvision.h"
 #include "filewatcher.h"
 #include "imageloader.h"
 #include "imageview.h"
@@ -25,6 +26,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
 #include <QVariantAnimation>
@@ -231,8 +233,22 @@ private slots:
     }
 
     // Next, after giving the preload of the next picture time to finish.
+    void navigation_data()
+    {
+        QTest::addColumn<bool>("corrected");
+        QTest::newRow("plain") << false;
+        QTest::newRow("colors corrected") << true; // preloads make the display copy too
+    }
     void navigation()
     {
+        QFETCH(bool, corrected);
+        QSettings settings;
+        settings.setValue("colorVision/type", corrected ? int(ColorVision::Type::Deutan) : 0);
+        settings.setValue("colorVision/on", corrected);
+        const auto restore = qScopeGuard([] {
+            QSettings().remove("colorVision");
+            ColorVision::setDisplay({});
+        });
         QTemporaryDir dir;
         const QStringList files = pictureFolder(dir, 6);
         MainWindow window;
@@ -253,9 +269,11 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(i), 15000);
             times << timer.elapsed();
             QCOMPARE(decodeCount(files.at(i)), before); // shown from the cache
+            QCOMPARE(view->displayImage().isNull(), !corrected); // with its display copy made
         }
         std::sort(times.begin(), times.end());
-        qInfo("next image (12 MP, preloaded): median %lld ms, worst %lld ms", times.at(2), times.last());
+        qInfo("next image (12 MP, preloaded%s): median %lld ms, worst %lld ms",
+              corrected ? ", colors corrected" : "", times.at(2), times.last());
         QVERIFY(times.last() < 10000);
     }
 

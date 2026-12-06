@@ -813,6 +813,7 @@ void OverlayDialog::refresh()
     LoadResult result;
     result.image = shown;
     result.fullSize = shown.size();
+    ImageLoader::attachDisplay(result); // color vision, as in the window
     m_view->setImage(result);
     const double percent = meanDifference(m_first, m_second);
     m_info->setText(tr("1: %1 (%2 × %3)   2: %4 (%5 × %6)   Mean difference: %7%")

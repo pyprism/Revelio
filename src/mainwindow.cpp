@@ -401,6 +401,7 @@ void MainWindow::createActions()
         LoadResult result;
         result.image = image;
         result.fullSize = image.size();
+        ImageLoader::attachDisplay(result); // through the color vision transform, as files are
         m_view->setImage(result);
         setWindowTitle(tr("Clipboard - Revelio"));
         updateStatus();

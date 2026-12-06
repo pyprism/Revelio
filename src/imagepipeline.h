@@ -62,6 +62,7 @@ private:
     QSize sharperBound() const;
     void loadSharper();
     void received(const LoadResult &result);
+    void keepDisplayCurrent(const LoadResult &result);
 
     ImageView *m_view;
     const Playlist *m_playlist;

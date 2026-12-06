@@ -20,6 +20,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDockWidget>
+#include <QFile>
 #include <QImage>
 #include <QKeySequenceEdit>
 #include <QLabel>
@@ -822,6 +823,71 @@ private slots:
         normal.findChild<QPushButton *>("allSame")->click();
         QCOMPARE(normal.type(), ColorVision::Type::None);
         QVERIFY(normal.findChild<QLabel *>("summary")->text().contains("No correction needed"));
+    }
+
+    void zoomingInKeepsTheColorsCorrected()
+    {
+        QTemporaryDir dir;
+        QImage big(2400, 1600, QImage::Format_RGB32);
+        big.fill(QColor(200, 60, 40));
+        QVERIFY(big.save(dir.filePath("big.png")));
+        QSettings settings;
+        settings.setValue("colorVision/type", int(ColorVision::Type::Deutan));
+        settings.setValue("colorVision/on", true);
+        MainWindow window;
+        window.resize(700, 500);
+        window.show();
+        window.open({dir.filePath("big.png")});
+        ImageView *shown = view(window);
+        QTRY_VERIFY(!shown->displayImage().isNull());
+        QVERIFY(shown->image().width() < 2400);
+        action(window, QStringLiteral("actualSize"))->trigger();
+        QTRY_COMPARE(shown->image().width(), 2400); // the sharper decode
+        QTRY_COMPARE(shown->displayImage().size(), shown->image().size());
+    }
+
+    void pastedImagesAreCorrectedToo()
+    {
+        QSettings settings;
+        settings.setValue("colorVision/type", int(ColorVision::Type::Protan));
+        settings.setValue("colorVision/on", true);
+        MainWindow window;
+        window.show();
+        QImage image(30, 20, QImage::Format_RGB32);
+        image.fill(QColor(200, 60, 40));
+        QApplication::clipboard()->setImage(image);
+        action(window, QStringLiteral("paste"))->trigger();
+        QTRY_VERIFY(view(window)->hasImage());
+        QVERIFY(!view(window)->displayImage().isNull());
+    }
+
+    void tuningNamesTheKeyInUse()
+    {
+        ColorVisionDialog dialog(QImage(), QStringLiteral("K"));
+        dialog.show();
+        dialog.findChild<QPushButton *>("start")->click();
+        dialog.findChild<QToolButton *>("type1")->click();
+        dialog.findChild<QToolButton *>("strength0")->click();
+        QVERIFY(dialog.findChild<QLabel *>("summary")->text().contains("Press K"));
+    }
+
+    void vectorPicturesAreCorrectedToo()
+    {
+        QTemporaryDir dir;
+        QFile file(dir.filePath("red.svg"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100'>"
+                   "<rect width='100' height='100' fill='#c83c28'/></svg>");
+        file.close();
+        ImageView shown;
+        shown.resize(200, 200);
+        shown.setImage(ImageLoader::decode(file.fileName()));
+        const auto centre = [&shown] { return shown.grab().toImage().pixelColor(100, 100); };
+        QCOMPARE(centre(), QColor(0xc8, 0x3c, 0x28));
+        ColorVision::setDisplay({ColorVision::correction(ColorVision::Type::Deutan, 1.0), ColorVision::Hue::None});
+        QVERIFY(centre() != QColor(0xc8, 0x3c, 0x28));
+        ColorVision::setDisplay({});
+        QCOMPARE(centre(), QColor(0xc8, 0x3c, 0x28));
     }
 
     void animationFramesAreCorrectedToo()

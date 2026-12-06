@@ -379,18 +379,33 @@ void ImageLoader::tookOverAhead(const LoadResult &result, const QSize &bound, qu
 void ImageLoader::deliverRedisplayed(LoadResult result, const QString &file, const QSize &bound,
                                      quint64 generation)
 {
-    m_pool.start([this, result, file, bound, generation]() mutable {
+    Q_UNUSED(bound)
+    // Not on the load lane: a cached picture must not wait for a decode under way.
+    m_displayPool.start([this, result, file, generation]() mutable {
         attachDisplay(result);
-        QMetaObject::invokeMethod(this, [this, result, file, bound, generation] {
-            if (LoadResult *entry = const_cast<LoadResult *>(cached(file, bound));
-                entry && entry->image.cacheKey() == result.image.cacheKey()) {
-                entry->display = result.display;
-                entry->displayVersion = result.displayVersion;
-            }
+        QMetaObject::invokeMethod(this, [this, result, file, generation] {
+            updateCachedDisplay(file, result);
             if (generation == m_generation)
                 emit loaded(result);
         }, Qt::QueuedConnection);
     });
+}
+
+void ImageLoader::updateCachedDisplay(const QString &file, const LoadResult &result)
+{
+    const auto bounds = m_bounds.constFind(file);
+    if (bounds == m_bounds.constEnd())
+        return;
+    for (const QSize &have : *bounds) {
+        const QString key = cacheKey(file, have);
+        const LoadResult *entry = m_cache.object(key);
+        if (entry && entry->image.cacheKey() == result.image.cacheKey()) {
+            // Inserted again, so that the cache counts the copy's bytes.
+            const qint64 bytes = result.image.sizeInBytes() + result.display.sizeInBytes();
+            m_cache.insert(key, new LoadResult(result), int(bytes / 1024) + 1);
+            return;
+        }
+    }
 }
 
 void ImageLoader::attachDisplay(LoadResult &result)
@@ -403,7 +418,6 @@ void ImageLoader::attachDisplay(LoadResult &result)
 void ImageLoader::remakeDisplay(const QImage &image)
 {
     const quint64 generation = ++m_displayGeneration;
-    m_displayPool.clear();
     m_displayPool.start([this, image, generation] {
         const QImage display = ColorVision::forDisplay(image, ColorVision::display());
         QMetaObject::invokeMethod(this, [this, key = image.cacheKey(), display, generation] {
@@ -479,17 +493,15 @@ void ImageLoader::preload(const QStringList &paths, const QSize &bound)
     for (const QString &path : paths) {
         const QString file = fileKey(path, 0);
         if (const LoadResult *found = cached(file, bound)) {
-            if (found->displayVersion != ColorVision::displayVersion()) {
-                // Only the display copy is out of date: make it again, on the preload lane.
+            if (found->displayVersion != ColorVision::displayVersion() && !m_redisplaying.contains(file)) {
+                // Only the display copy is out of date: make it again, beside any decode.
+                m_redisplaying.insert(file);
                 LoadResult result = *found;
-                m_preloadPool.start([this, result, file, bound]() mutable {
+                m_displayPool.start([this, result, file]() mutable {
                     attachDisplay(result);
-                    QMetaObject::invokeMethod(this, [this, result, file, bound] {
-                        if (LoadResult *entry = const_cast<LoadResult *>(cached(file, bound));
-                            entry && entry->image.cacheKey() == result.image.cacheKey()) {
-                            entry->display = result.display;
-                            entry->displayVersion = result.displayVersion;
-                        }
+                    QMetaObject::invokeMethod(this, [this, result, file] {
+                        m_redisplaying.remove(file);
+                        updateCachedDisplay(file, result);
                     }, Qt::QueuedConnection);
                 });
             }

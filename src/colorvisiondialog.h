@@ -20,8 +20,10 @@ class ColorVisionDialog : public QDialog
 {
     Q_OBJECT
 public:
-    // `sample` is shown corrected at the last step (the picture on screen, or nothing).
-    explicit ColorVisionDialog(const QImage &sample, QWidget *parent = nullptr);
+    // `sample` is shown corrected at the last step (the picture on screen, or nothing);
+    // `toggleKey` is what turns correction on and off.
+    explicit ColorVisionDialog(const QImage &sample, const QString &toggleKey = QStringLiteral("D"),
+                               QWidget *parent = nullptr);
 
     ColorVision::Type type() const { return m_type; }
     double amount() const { return m_amount; }
@@ -41,9 +43,11 @@ private:
     QLabel *m_summary = nullptr;
     QLabel *m_before = nullptr;
     QLabel *m_after = nullptr;
+    QWidget *m_previews = nullptr;
     QSlider *m_slider = nullptr;
     QWidget *m_strengthRow = nullptr;
     QImage m_sample;
+    QString m_toggleKey;
     ColorVision::Type m_type = ColorVision::Type::None;
     double m_amount = 0.0;
 };

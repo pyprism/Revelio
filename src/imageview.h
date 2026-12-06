@@ -165,6 +165,12 @@ private:
 
     QImage m_image;
     QImage m_display; // m_image as shown, for color vision; null: m_image
+    // A vector picture drawn for the screen and shown through the color vision
+    // transform: the area, the view and the transform it was made for.
+    QImage m_svgShown;
+    QRect m_svgArea;
+    QTransform m_svgTransform;
+    quint64 m_svgVersion = 0;
     QString m_path;
     int m_page = 0;
     int m_pageCount = 1;

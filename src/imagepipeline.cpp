@@ -3,6 +3,7 @@
 
 #include "imagepipeline.h"
 
+#include "colorvision.h"
 #include "imageview.h"
 #include "playlist.h"
 
@@ -52,6 +53,7 @@ void ImagePipeline::refreshDisplay()
 {
     if (!m_view->image().isNull())
         m_loader.remakeDisplay(m_view->image());
+    m_view->update(); // a vector picture is drawn through the transform as it paints
     preloadNeighbors();
 }
 
@@ -128,13 +130,24 @@ void ImagePipeline::received(const LoadResult &result)
             m_view->rearmFullResolution(); // keep what is shown
             return;
         }
-        m_view->replacePixels(result.image);
+        m_view->replacePixels(result.image, result.display);
+        keepDisplayCurrent(result);
         emit sharpened();
         preloadNeighbors(); // the load dropped the queued preloads
         return;
     }
     m_showing = false;
     emit shown(result);
+    keepDisplayCurrent(result);
+}
+
+// A picture whose display copy was made before the transform last changed (D or G while
+// it was decoding) gets a new one.
+void ImagePipeline::keepDisplayCurrent(const LoadResult &result)
+{
+    if (!result.image.isNull() && result.displayVersion != ColorVision::displayVersion()
+        && m_view->image().cacheKey() == result.image.cacheKey())
+        m_loader.remakeDisplay(result.image);
 }
 
 void ImagePipeline::preloadNeighbors()
@@ -144,7 +157,8 @@ void ImagePipeline::preloadNeighbors()
     // In the order they are decoded: the next one, the one after it in the direction of
     // travel when the cache holds that many pictures this size, and the one behind.
     const QSize bound = decodeBound();
-    const qint64 bytes = qint64(bound.width()) * bound.height() * 4;
+    // A display copy for color vision doubles what each picture costs.
+    const qint64 bytes = qint64(bound.width()) * bound.height() * 4 * (ColorVision::display().isNone() ? 1 : 2);
     const bool twoAhead = bytes * 5 <= m_loader.cacheLimit();
     const QString shown = m_shownPath();
     QStringList neighbors;

@@ -20,6 +20,14 @@ ColorVision::Type savedType()
 }
 } // namespace
 
+// What to press for a command, as the user has it bound.
+QString MainWindow::keyOf(const QString &id) const
+{
+    const QAction *command = findAction(id);
+    const QString key = command ? command->shortcut().toString(QKeySequence::NativeText) : QString();
+    return key.isEmpty() ? tr("its command") : key;
+}
+
 void MainWindow::createColorVisionMenu(QMenu *view)
 {
     using K = QKeySequence;
@@ -47,6 +55,11 @@ void MainWindow::createColorVisionMenu(QMenu *view)
         action->setData(percent);
         strengths->addAction(action);
         connect(action, &QAction::triggered, this, [this, percent] {
+            if (savedType() == ColorVision::Type::None) {
+                syncColorVisionActions();
+                tuneColorVision(); // a strength of nothing yet
+                return;
+            }
             Settings::colorVisionAmount.set(percent / 100.0);
             Settings::colorVisionOn.set(true);
             applyColorVision();
@@ -140,13 +153,14 @@ void MainWindow::setHighlight(ColorVision::Hue hue)
             window->m_pipeline.refreshDisplay();
     }
     if (hue != ColorVision::Hue::None)
-        notify(tr("Only %1 colors; press G again for all").arg(ColorVision::hueName(hue)), 3000);
+        notify(tr("Only %1 colors; %2 again for all")
+                   .arg(ColorVision::hueName(hue), keyOf(QStringLiteral("highlightHue"))), 3000);
 }
 
 void MainWindow::tuneColorVision()
 {
     const QImage &shown = m_view->image();
-    ColorVisionDialog dialog(shown, this);
+    ColorVisionDialog dialog(shown, keyOf(QStringLiteral("correctColors")), this);
     if (dialog.exec() != QDialog::Accepted)
         return;
     Settings::colorVisionType.set(int(dialog.type()));
