@@ -526,6 +526,7 @@ private slots:
         window.show();
         window.open({dir.filePath("a.png")});
         QTRY_VERIFY(view(window)->hasImage());
+        QTRY_VERIFY(status(window).contains("of 3")); // the folder scan has ended
         trigger(window, "next");
         QTRY_COMPARE(title(window), QStringLiteral("c.png"));
         QTRY_VERIFY(view(window)->hasImage());
@@ -1226,6 +1227,7 @@ private slots:
         window.show();
         window.open({dir.filePath("a.png")});
         QTRY_VERIFY(view(window)->hasImage());
+        QTRY_VERIFY(status(window).contains("of 3")); // the folder scan has ended
         trigger(window, "next");
         QTRY_COMPARE(title(window), QStringLiteral("b.png"));
         trigger(window, "next");
