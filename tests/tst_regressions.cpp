@@ -202,6 +202,7 @@ private slots:
             window.show();
             window.open({dir.filePath("a.png")});
             QTRY_VERIFY(view(window)->hasImage());
+            QTRY_VERIFY(status(window).contains("of 3")); // the folder scan has ended
             window.findChild<QAction *>("selectAll")->trigger();
             answer<QInputDialog>(1500, [](QInputDialog *dialog) {
                 dialog->setTextValue("renamed_{n}");

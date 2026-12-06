@@ -1006,6 +1006,7 @@ private slots:
         window.show();
         window.open({dir.filePath("a.png")});
         QTRY_VERIFY(view(window)->hasImage());
+        QTRY_VERIFY(status(window).contains("of 3")); // the folder scan has ended
         trigger(window, "selectAll");
         answer<QInputDialog>([](QInputDialog *dialog) {
             dialog->setTextValue("holiday_{n}");
@@ -1036,6 +1037,8 @@ private slots:
         window.show();
         window.open({dir.filePath("a.png")});
         QTRY_VERIFY(view(window)->hasImage());
+        // Both files, not only the one on screen before the folder scan has ended.
+        QTRY_VERIFY(status(window).contains("of 2"));
         trigger(window, "selectAll");
         answer<QInputDialog>([this](QInputDialog *dialog) {
             dialog->setTextValue("same.png"); // no {n}: both would get one name
