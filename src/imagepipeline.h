@@ -33,6 +33,8 @@ public:
     // Drops all requests; the picture on screen stays.
     void cancel();
     void preloadNeighbors();
+    // Decodes these at the view's size ahead of a show() that is about to come.
+    void preload(const QStringList &paths) { m_loader.preload(paths, decodeBound()); }
 
     void setPreload(bool preload) { m_preload = preload; }
     // The direction of the last step, +1 or -1: preloading leans that way.
@@ -43,6 +45,8 @@ public:
 
     // The view in device pixels, rounded up so that a small resize keeps the same bound.
     QSize decodeBound() const;
+    // The bound for an area of this many device pixels, rounded the same way.
+    static QSize boundFor(const QSize &devicePixels);
 
 signals:
     // A decode of the file on screen at the view's size: a new picture or page.

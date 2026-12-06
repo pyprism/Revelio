@@ -77,6 +77,12 @@ public:
     static LoadResult decode(const QString &path, const QSize &bound = QSize(), int page = 0,
                              bool withMetadata = true);
 
+    // Starts decoding the picture a launch is about to show, before its window exists, so
+    // that the two overlap. The first load() of that file at a bound this covers takes
+    // the result over, finished or not; a load() of anything else drops it. Call it once,
+    // from main(), after the settings that decode() depends on have been applied.
+    static void decodeAhead(const QString &path, const QSize &bound);
+
     // For tests: called on the decoding thread as each decode() starts and as it ends.
     // Set it before any decoding begins and clear it after all has finished.
     using DecodeObserver = void (*)(const QString &path, const QSize &bound, bool finished);
@@ -103,6 +109,8 @@ private:
     // Running, or queued as a preload.
     bool isPending(const QString &file, const QSize &bound) const;
     void deliver(const LoadResult &result, const QString &file, const QSize &bound, quint64 generation);
+    // The launch's early decode, which a load() was waiting for, has finished.
+    void tookOverAhead(const LoadResult &result, const QSize &bound, quint64 generation, quint64 epoch);
 
     QThreadPool m_pool;        // load()
     QThreadPool m_preloadPool; // preload()

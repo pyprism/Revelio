@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Copyright (C) 2026 Ashutosh Das
 
+#include "filewatcher.h"
 #include "imageloader.h"
 #include "imageview.h"
 #include "mainwindow.h"
@@ -10,6 +11,8 @@
 
 #include <QDockWidget>
 #include <QElapsedTimer>
+#include <QFileOpenEvent>
+#include <QFileSystemWatcher>
 #include <QListWidget>
 #include <QLabel>
 #include <QMainWindow>
@@ -23,6 +26,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QVariantAnimation>
 
 namespace {
 // Every decode, as ImageLoader reports it from its worker thread.
@@ -279,6 +283,99 @@ private slots:
         QCOMPARE(decodeCount(files.at(1)), 1);
     }
 
+    // A launch decodes its picture while the window is built; the window takes that
+    // decode over instead of starting its own, whether it has finished or not.
+    void launchDecodeIsTakenOver()
+    {
+        QTemporaryDir dir;
+        const QStringList files = pictureFolder(dir, 3);
+        {
+            holdNextDecode(files.at(0)); // still running when the window asks
+            ImageLoader::decodeAhead(files.at(0), QSize(4096, 4096));
+            MainWindow window;
+            const ReleaseOnExit releaseFirst;
+            window.resize(1200, 800);
+            window.show();
+            window.open({files.at(0)});
+            QTRY_VERIFY_WITH_TIMEOUT(decodeRunning(files.at(0)), 15000);
+            QTest::qWait(50);
+            release();
+            auto *view = window.findChild<ImageView *>();
+            QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(0), 15000);
+            QTest::qWait(200);
+            QCOMPARE(decodeCount(files.at(0)), 1);
+        }
+        {
+            const int before = decodeCount(files.at(1)); // the first window preloaded it
+            ImageLoader::decodeAhead(files.at(1), QSize(4096, 4096)); // finished first
+            QTRY_COMPARE_WITH_TIMEOUT(decodeCount(files.at(1), true), before + 1, 15000);
+            QTest::qWait(20); // its result reaches the main thread
+            MainWindow window;
+            window.resize(1200, 800);
+            window.show();
+            QElapsedTimer timer;
+            timer.start();
+            window.open({files.at(1)});
+            auto *view = window.findChild<ImageView *>();
+            QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(1), 15000);
+            qInfo("a launch's picture decoded ahead is on screen %lld ms after the window opens it",
+                  timer.elapsed());
+            QTest::qWait(200);
+            QCOMPARE(decodeCount(files.at(1)), before + 1);
+        }
+    }
+
+    // Watching the file on screen changes with every Next, and on macOS changing what is
+    // watched now and then blocks for over 100 ms: it is done on another thread.
+    void fileWatchIsOffTheMainThread()
+    {
+        MainWindow window;
+        for (const QFileSystemWatcher *watcher : window.findChildren<QFileSystemWatcher *>())
+            QVERIFY(watcher->thread() != window.thread());
+        QVERIFY(window.findChild<FileWatcher *>());
+    }
+
+    // A file opened from Finder waits a moment for the rest of a selection; its picture
+    // is decoded meanwhile, and only once.
+    void finderFileIsDecodedWhileTheSelectionArrives()
+    {
+        QTemporaryDir dir;
+        const QStringList files = pictureFolder(dir, 3);
+        MainWindow window;
+        const ReleaseOnExit releaseFirst;
+        window.resize(1200, 800);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        holdNextDecode(files.at(1));
+        QElapsedTimer timer;
+        timer.start();
+        QFileOpenEvent event(files.at(1));
+        QCoreApplication::sendEvent(qApp, &event);
+        QTRY_VERIFY_WITH_TIMEOUT(decodeRunning(files.at(1)), 100); // before the 150 ms wait ends
+        qInfo("a file from Finder starts decoding %lld ms after it arrives", timer.elapsed());
+        release();
+        auto *view = window.findChild<ImageView *>();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(1), 15000);
+        QTest::qWait(200);
+        QCOMPARE(decodeCount(files.at(1)), 1);
+    }
+
+    // A launch that ends up showing another picture drops the early decode.
+    void launchDecodeOfAnotherPicture()
+    {
+        QTemporaryDir dir;
+        const QStringList files = pictureFolder(dir, 3);
+        ImageLoader::decodeAhead(files.at(2), QSize(4096, 4096));
+        MainWindow window;
+        window.resize(1200, 800);
+        window.show();
+        window.open({files.at(0)});
+        auto *view = window.findChild<ImageView *>();
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(0), 15000);
+        window.findChild<QAction *>("last")->trigger(); // files[2], decoded normally
+        QTRY_COMPARE_WITH_TIMEOUT(view->path(), files.at(2), 15000);
+    }
+
     // Jumping to a picture that is not a neighbor while a neighbor's preload runs: the
     // picture asked for must not wait for the preload.
     void jumpDuringPreload()
@@ -500,6 +597,44 @@ private slots:
 
     // What a pan step costs on the GUI thread before painting, with the File List open
     // over a folder of 300 files, compared with a bare view.
+    // Painting a frame at fit, still and in the middle of the browsing fade, which also
+    // blends the previous picture over the new one.
+    void paintDuringFade()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("p.jpg");
+        QVERIFY(photoLike(6000, 4000, 3).save(path, "JPEG", 90));
+        ImageView view;
+        view.resize(2560, 1440);
+        view.setTransitions(true, 100000); // every render below is mid-fade
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        const qreal dpr = view.devicePixelRatioF();
+        QImage target((QSizeF(view.size()) * dpr).toSize(), QImage::Format_ARGB32_Premultiplied);
+        target.setDevicePixelRatio(dpr);
+        const auto perFrame = [&] {
+            QElapsedTimer timer;
+            QList<qint64> times;
+            for (int i = 0; i < 9; ++i) {
+                timer.start();
+                view.render(&target);
+                times << timer.nsecsElapsed();
+            }
+            std::sort(times.begin(), times.end());
+            return times.at(times.size() / 2) / 1e6;
+        };
+        const LoadResult first = ImageLoader::decode(path, QSize(2560, 1536), 0, false);
+        view.setImage(first);
+        const double still = perFrame();
+        LoadResult second = first;
+        second.path = path + QStringLiteral(".next");
+        view.setImage(second);
+        auto *fade = view.findChild<QVariantAnimation *>();
+        QVERIFY(fade && fade->state() == QAbstractAnimation::Running);
+        qInfo("paint at fit, %dx%d device pixels: %.2f ms still, %.2f ms during the fade",
+              target.width(), target.height(), still, perFrame());
+    }
+
     void panCost()
     {
         MainWindow window;
@@ -564,6 +699,7 @@ private slots:
         qInfo("open 20,000 files with the File List open: %lld ms to list them", timer.elapsed());
         auto *view = window.findChild<ImageView *>();
         QTRY_COMPARE_WITH_TIMEOUT(view->path(), dir.filePath("f00000.png"), 15000);
+        QTest::qWait(1500); // the changes from making the files above arrive and pass
         timer.restart();
         window.findChild<QAction *>("next")->trigger();
         QTRY_COMPARE_WITH_TIMEOUT(view->path(), dir.filePath("f00001.png"), 15000);

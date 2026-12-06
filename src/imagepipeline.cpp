@@ -52,13 +52,17 @@ QSize ImagePipeline::decodeBound() const
 {
     // A larger window decodes the shown image again (loadSharper); a smaller one is
     // served by the decodes made for the larger one.
+    return boundFor((QSizeF(m_view->size()) * m_view->devicePixelRatioF()).toSize());
+}
+
+QSize ImagePipeline::boundFor(const QSize &devicePixels)
+{
     constexpr int kStep = 128;
     const QSize floor(1280, 800); // small windows share one bound
-    const QSize size = (QSizeF(m_view->size()) * m_view->devicePixelRatioF()).toSize();
     const auto side = [](int value, int least) {
         return value <= least ? least : (value + kStep - 1) / kStep * kStep;
     };
-    return QSize(side(size.width(), floor.width()), side(size.height(), floor.height()));
+    return QSize(side(devicePixels.width(), floor.width()), side(devicePixels.height(), floor.height()));
 }
 
 // The bound that would show the image sharply as it is zoomed now, or an empty size if

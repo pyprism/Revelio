@@ -33,7 +33,6 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileOpenEvent>
-#include <QFileSystemWatcher>
 #include <QHeaderView>
 #include <QImageReader>
 #include <QInputDialog>
@@ -126,7 +125,7 @@ MainWindow::MainWindow(QWidget *parent)
     , m_view(new ImageView)
     , m_status(new QLabel)
     , m_pixel(new QLabel)
-    , m_watcher(new QFileSystemWatcher(this))
+    , m_watcher(new FileWatcher(this))
 {
     windows().append(this);
     setWindowTitle(QStringLiteral("Revelio"));
@@ -186,12 +185,22 @@ MainWindow::MainWindow(QWidget *parent)
     m_rescanTimer.setSingleShot(true);
     m_rescanTimer.setInterval(300);
     connect(&m_rescanTimer, &QTimer::timeout, this, &MainWindow::rescan);
-    connect(m_watcher, &QFileSystemWatcher::directoryChanged, this,
-            [this] { m_rescanTimer.start(); });
+    connect(m_watcher, &FileWatcher::folderChanged, this, [this] { m_rescanTimer.start(); });
     m_reloadTimer.setSingleShot(true);
     m_reloadTimer.setInterval(300); // let the writer finish
     connect(&m_reloadTimer, &QTimer::timeout, this, &MainWindow::reloadShownFile);
-    connect(m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_reloadTimer.start(); });
+    connect(m_watcher, &FileWatcher::fileChanged, this, [this] { m_reloadTimer.start(); });
+    // A change made while a watch was being set up is not reported: look for one.
+    connect(m_watcher, &FileWatcher::foldersWatched, this, [this](const QStringList &folders) {
+        if (folders == QStringList{m_directory}
+            && QFileInfo(m_directory).lastModified() != m_watchedFolderModified)
+            m_rescanTimer.start();
+    });
+    connect(m_watcher, &FileWatcher::fileWatched, this, [this](const QString &path) {
+        const QFileInfo info(path);
+        if (path == m_shownPath && (info.lastModified() != m_shownModified || info.size() != m_shownSize))
+            m_reloadTimer.start();
+    });
     connect(&m_slideshow, &QTimer::timeout, this, &MainWindow::slideshowStep);
     m_openFromOutsideTimer.setSingleShot(true);
     m_openFromOutsideTimer.setInterval(150);
@@ -820,8 +829,7 @@ void MainWindow::scan(const QString &directory, const QString &current)
             if (generation != m_scanGeneration)
                 return;
             m_scanPending = false;
-            if (!folders.isEmpty())
-                m_watcher->addPaths(folders);
+            m_watcher->addFolders(folders);
             // Keep the open file even if its extension did not match.
             if (!current.isEmpty() && !files.contains(current) && QFileInfo::exists(current))
                 files.prepend(current);
@@ -936,21 +944,16 @@ void MainWindow::setRecursive(bool recursive, bool remember)
 
 void MainWindow::watch(const QString &directory)
 {
-    if (!m_watcher->directories().isEmpty())
-        m_watcher->removePaths(m_watcher->directories());
-    if (!directory.isEmpty())
-        m_watcher->addPath(directory);
+    m_watchedFolderModified = QFileInfo(directory).lastModified(); // compared once it is watched
+    m_watcher->setFolders(directory.isEmpty() ? QStringList() : QStringList{directory});
 }
 
 void MainWindow::watchShownFile()
 {
-    if (!m_watcher->files().isEmpty())
-        m_watcher->removePaths(m_watcher->files());
     const QFileInfo info(m_shownPath);
     m_shownModified = info.lastModified();
     m_shownSize = info.exists() ? info.size() : -1;
-    if (info.isFile())
-        m_watcher->addPath(m_shownPath);
+    m_watcher->setFile(info.isFile() ? m_shownPath : QString());
 }
 
 // The file on screen was written to, possibly by replacing it.
@@ -961,8 +964,8 @@ void MainWindow::reloadShownFile()
         return; // deletion is handled by the folder watch
     if (info.lastModified() != m_shownModified || info.size() != m_shownSize)
         showCurrent();
-    else if (!m_watcher->files().contains(m_shownPath))
-        m_watcher->addPath(m_shownPath);
+    else
+        m_watcher->setFile(m_shownPath); // watched again if it was replaced
 }
 
 void MainWindow::cancelPendingWork()
@@ -1714,6 +1717,9 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     if (event->type() == QEvent::FileOpen && target() == this) {
         const QString path = static_cast<QFileOpenEvent *>(event)->file();
         if (!path.isEmpty()) {
+            // The first of them is decoded while the rest of a selection arrives.
+            if (m_openedFromOutside.isEmpty() && QFileInfo(path).isFile())
+                m_pipeline.preload({path});
             m_openedFromOutside << path;
             m_openFromOutsideTimer.start();
             return true;

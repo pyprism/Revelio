@@ -4,6 +4,7 @@
 #pragma once
 
 #include "commandline.h"
+#include "filewatcher.h"
 #include "imagefilter.h"
 #include "imageloader.h"
 #include "imagepipeline.h"
@@ -35,7 +36,6 @@ class StartScreen;
 class Toast;
 class QAction;
 class QDockWidget;
-class QFileSystemWatcher;
 class QJsonObject;
 class QLabel;
 class QNetworkAccessManager;
@@ -294,7 +294,8 @@ private:
     // Finder sends one "open" event per file; those arriving together open together.
     QStringList m_openedFromOutside;
     QTimer m_openFromOutsideTimer;
-    QFileSystemWatcher *m_watcher;
+    FileWatcher *m_watcher;
+    QDateTime m_watchedFolderModified; // of the folder whose watch was last asked for
     QTimer m_rescanTimer;
 
     QTimer m_slideshow;

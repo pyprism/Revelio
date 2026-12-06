@@ -4,10 +4,12 @@
 #include "commandline.h"
 #include "settings.h"
 #include "extraformats.h"
+#include "imagepipeline.h"
 #include "mainwindow.h"
 #include "metadata.h"
 #include "settingsio.h"
 
+#include <QScreen>
 #include <QApplication>
 #include <QBuffer>
 #include <QDir>
@@ -432,6 +434,17 @@ int main(int argc, char *argv[])
         handover = handOver(request);
         if (handover == Handover::Done)
             return kSuccess;
+    }
+
+    // One picture to show: decode it while the window is being built. At the size of the
+    // screen, which covers any window on it.
+    if (request.paths.size() == 1 && request.urls.isEmpty() && request.standardInputFile.isEmpty()
+        && QFileInfo(request.paths.first()).isFile()) {
+        ImageLoader::setColorManagement(Settings::colorManaged.value()); // as the window will
+        if (const QScreen *screen = QGuiApplication::primaryScreen()) {
+            ImageLoader::decodeAhead(request.paths.first(),
+                                     ImagePipeline::boundFor((QSizeF(screen->size()) * screen->devicePixelRatio()).toSize()));
+        }
     }
 
     MainWindow window;

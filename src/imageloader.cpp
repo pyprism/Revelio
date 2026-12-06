@@ -9,6 +9,8 @@
 #include <QColorSpace>
 
 #include <atomic>
+#include <optional>
+#include <utility>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFileInfo>
@@ -31,6 +33,22 @@ bool colorManaged()
     return colorManagedFlag();
 }
 std::atomic<ImageLoader::DecodeObserver> decodeObserver{nullptr};
+
+// The launch's early decode (decodeAhead). Used on the main thread only.
+struct Ahead
+{
+    QString path;
+    QSize bound;
+    std::optional<LoadResult> result; // once it has finished
+    ImageLoader *waiting = nullptr;   // a load() that took it over before it finished
+    quint64 generation = 0;           // that load()'s
+    quint64 epoch = 0;
+};
+Ahead &ahead()
+{
+    static Ahead state;
+    return state;
+}
 }
 
 void ImageLoader::setDecodeObserver(DecodeObserver observer)
@@ -172,6 +190,8 @@ ImageLoader::ImageLoader(QObject *parent)
 
 ImageLoader::~ImageLoader()
 {
+    if (ahead().waiting == this)
+        ahead() = Ahead();
     cancel();
     ++m_metadataGeneration;
     m_metadataPool.clear();
@@ -306,6 +326,37 @@ void ImageLoader::deliver(const LoadResult &result, const QString &file, const Q
     }
 }
 
+void ImageLoader::decodeAhead(const QString &path, const QSize &bound)
+{
+    if (!QCoreApplication::instance())
+        return;
+    ahead() = Ahead{path, bound, std::nullopt, nullptr, 0, 0};
+    // The application waits for the global pool as it ends.
+    QThreadPool::globalInstance()->start([path, bound] {
+        const LoadResult result = decode(path, bound, 0, false);
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [path, result] {
+            Ahead &state = ahead();
+            if (state.path != path)
+                return; // dropped: the launch showed something else
+            if (ImageLoader *loader = state.waiting) {
+                const Ahead taken = std::exchange(state, Ahead());
+                loader->tookOverAhead(result, taken.bound, taken.generation, taken.epoch);
+            } else {
+                state.result = result;
+            }
+        }, Qt::QueuedConnection);
+    });
+}
+
+void ImageLoader::tookOverAhead(const LoadResult &result, const QSize &bound, quint64 generation,
+                                quint64 epoch)
+{
+    if (epoch == m_epoch)
+        store(fileKey(result.path, 0), bound, result);
+    if (generation == m_generation)
+        emit loaded(result);
+}
+
 void ImageLoader::load(const QString &path, const QSize &bound, int page)
 {
     cancel();
@@ -320,6 +371,25 @@ void ImageLoader::load(const QString &path, const QSize &bound, int page)
                 emit loaded(result);
         }, Qt::QueuedConnection);
         return;
+    }
+
+    // The launch decoded this picture before the window existed, or is decoding it.
+    if (Ahead &state = ahead(); !state.path.isEmpty()) {
+        if (state.path == path && page == 0 && covers(state.bound, bound)) {
+            if (state.result) {
+                const Ahead taken = std::exchange(state, Ahead());
+                QMetaObject::invokeMethod(this, [this, taken, generation, epoch] {
+                    tookOverAhead(*taken.result, taken.bound, generation, epoch);
+                }, Qt::QueuedConnection);
+            } else {
+                state.waiting = this;
+                state.generation = generation;
+                state.epoch = epoch;
+            }
+            return;
+        }
+        if (!state.waiting)
+            state = Ahead(); // the launch went elsewhere
     }
 
     // The worker is decoding this picture already (a preload, usually): wait for it.

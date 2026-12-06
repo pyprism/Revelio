@@ -26,6 +26,7 @@ qt_add_library(revelio_core STATIC
     src/extraformats_system.cpp
     src/filefacts.h
     src/fileops.cpp src/fileops.h
+    src/filewatcher.cpp src/filewatcher.h
     src/tools.cpp src/tools.h
     src/imagefilter.cpp src/imagefilter.h
     src/imageloader.cpp src/imageloader.h

@@ -91,7 +91,10 @@ void ImageView::setImage(const LoadResult &result)
         const qreal dpr = devicePixelRatioF();
         m_fadeFrom = QPixmap((QSizeF(size()) * dpr).toSize());
         m_fadeFrom.setDevicePixelRatio(dpr);
-        m_fadeFrom.fill(Qt::transparent);
+        // Opaque where the background is, which blends about three times faster than a
+        // snapshot with an alpha channel; render() paints that background over it anyway.
+        const QColor background = palette().color(backgroundRole());
+        m_fadeFrom.fill(background.alpha() == 255 ? background : QColor(Qt::transparent));
         render(&m_fadeFrom, QPoint(), QRegion(), QWidget::DrawWindowBackground);
         if (!m_fade) {
             m_fade = new QVariantAnimation(this);
