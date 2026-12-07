@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Ashutosh Das
 
 #include "imageview.h"
+#include "commandline.h"
 #include "mainwindow.h"
 #include "metadata.h"
 
@@ -517,6 +518,34 @@ private slots:
         QVERIFY(!request.contains("Cookie", Qt::CaseInsensitive));
         QVERIFY(!request.contains("Authorization", Qt::CaseInsensitive));
         QVERIFY(!request.contains("Referer", Qt::CaseInsensitive));
+    }
+
+    void aSlideshowOfAnAddressStartsOnTheDownload()
+    {
+        TestServer web;
+        MainWindow window;
+        window.show();
+        CommandLine::Request request;
+        request.urls = QStringList{web.base() + "/pic.png"};
+        request.slideshow = true;
+        request.intervalMs = 3000;
+        answerBox(QMessageBox::Yes);
+        window.openRequest(request);
+        QVERIFY(!window.inSlideshow()); // nothing to show yet
+        QTRY_VERIFY_WITH_TIMEOUT(title(window) == QStringLiteral("pic.png"), 10000);
+        QTRY_VERIFY(window.inSlideshow());
+        window.findChild<QAction *>("slideshow")->trigger(); // stops it
+        QTRY_VERIFY(!window.inSlideshow());
+        // Declined: no slideshow, and none for a download that comes later.
+        MainWindow other;
+        other.show();
+        answerBox(QMessageBox::No);
+        other.openRequest(request);
+        QVERIFY(!other.inSlideshow());
+        other.openUrl(QUrl(web.base() + "/pic.png"), false);
+        QTRY_VERIFY_WITH_TIMEOUT(title(other) == QStringLiteral("pic.png"), 10000);
+        QTest::qWait(200);
+        QVERIFY(!other.inSlideshow());
     }
 
     void anExtraFormatCanBeDownloaded()
