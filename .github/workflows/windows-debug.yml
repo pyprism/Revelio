@@ -1,7 +1,7 @@
-# Finds a crash that only shows on Windows: the same tests as the release, built with
-# debug symbols (so that a crash names its function) and, in the second job, with the
-# address sanitizer (so that a use of freed memory is reported where it happens).
-# Run by hand from the Actions tab; nothing is published.
+# Finds a crash that only shows on Windows: the tests that crash in the release, built
+# with debug symbols and run under the Windows debugger, which stops at the faulting
+# instruction and prints the call stack. Run by hand from the Actions tab; nothing is
+# published.
 name: Windows debug
 
 on:
@@ -10,20 +10,10 @@ on:
 permissions:
   contents: read
 
-defaults:
-  run:
-    shell: bash
-
 jobs:
   windows:
-    name: ${{ matrix.name }}
+    name: debugger
     runs-on: windows-2022
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: symbols, flags: "-Zi" }
-          - { name: address-sanitizer, flags: "-fsanitize=address -Zi" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,35 +28,28 @@ jobs:
           cache: true
 
       - name: Build
+        shell: bash
         env:
-          CXXFLAGS: ${{ matrix.flags }}
-          CFLAGS: ${{ matrix.flags }}
+          CXXFLAGS: "-Zi" # with a dash: Git Bash would turn /Zi into a path
         run: |
-          # The sanitizer's runtime sits next to the compiler. The configure step runs
-          # small programs it builds (Exiv2 does), so they need it too.
-          asan="$(ls -d "/c/Program Files/Microsoft Visual Studio/2022/"*/VC/Tools/MSVC/*/bin/Hostx64/x64 | tail -n 1)"
-          export PATH="$asan:$PATH"
-          cmake -S . -B build -DREVELIO_SYSTEM_EXIV2=OFF -DCMAKE_TRY_COMPILE_CONFIGURATION=RelWithDebInfo
+          cmake -S . -B build -DREVELIO_SYSTEM_EXIV2=OFF
           cmake --build build --config RelWithDebInfo --parallel --target tst_mainwindow tst_ui
 
-      - name: Tests that crash in the release
+      - name: Run under the debugger
+        shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          asan="$(ls -d "/c/Program Files/Microsoft Visual Studio/2022/"*/VC/Tools/MSVC/*/bin/Hostx64/x64 | tail -n 1)"
-          export PATH="$asan:$PATH"
-          failed=0
-          for suite in mainwindow ui; do
-            echo "::group::$suite"
-            # As ctest runs it: the results go to a file, not to a console it may not have.
-            # The sanitizer writes its report to files of its own.
-            code=0
-            ASAN_OPTIONS="log_path=asan-$suite" "build/RelWithDebInfo/tst_$suite.exe" -v1 -o "$suite.log,txt" > "$suite.err" 2>&1 || code=$?
-            echo "exit code: $code"
-            [[ $code == 0 ]] || failed=1
-            tail -n 40 "$suite.log" || true
-            cat "$suite.err" || true
-            cat "asan-$suite".* 2>/dev/null | head -n 150 || true
-            echo "::endgroup::"
-          done
-          exit $failed
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          if (-not (Test-Path $cdb)) { Write-Error "cdb not found at $cdb"; exit 1 }
+          $symbols = "$PWD\build\RelWithDebInfo;srv*$env:RUNNER_TEMP\sym*https://msdl.microsoft.com/download/symbols"
+          # At the first access violation: what happened, the registers, the stack with
+          # source lines, the code around the return address; then quit.
+          $onCrash = '.lastevent; r; kn 40; .frame 1; dv /t; ub poi(@rsp) L8; q'
+          foreach ($suite in 'mainwindow', 'ui') {
+            Write-Output "::group::$suite"
+            & $cdb -lines -G -y $symbols -c "sxe -c `"$onCrash`" av; g" "build\RelWithDebInfo\tst_$suite.exe" -o "$suite.log,txt" 2>&1 |
+              Select-String -NotMatch 'ModLoad|^\s*$' | Select-Object -Last 120
+            Get-Content "$suite.log" -Tail 15 -ErrorAction SilentlyContinue
+            Write-Output "::endgroup::"
+          }
