@@ -328,8 +328,16 @@ private slots:
             else
                 qputenv("APPIMAGE", oldImage);
         });
+        const QByteArray oldDir = qgetenv("APPDIR");
+        const auto restoreDir = qScopeGuard([&] {
+            if (oldDir.isNull())
+                qunsetenv("APPDIR");
+            else
+                qputenv("APPDIR", oldDir);
+        });
         qputenv("HOME", QFile::encodeName(home.path()));
         qunsetenv("APPIMAGE");
+        qputenv("APPDIR", QFile::encodeName(QCoreApplication::applicationDirPath())); // this program runs inside it
         QVERIFY(CommandLineTool::target().isEmpty()); // a package already installed the command
         auto appImage = [&home](const QString &name) {
             QFile file(home.filePath(name));
@@ -358,6 +366,66 @@ private slots:
         own.close();
         QVERIFY(CommandLineTool::install().contains("left alone"));
         QVERIFY(!QFileInfo(CommandLineTool::link()).isSymLink());
+#endif
+    }
+
+
+    void anotherProgramsLinkIsNotReplaced()
+    {
+        QTemporaryDir dir;
+        QFile revelio(dir.filePath("Revelio-1.AppImage"));
+        QVERIFY(revelio.open(QIODevice::WriteOnly));
+        revelio.close();
+        QFile other(dir.filePath("othertool"));
+        QVERIFY(other.open(QIODevice::WriteOnly));
+        other.close();
+        const QString to = dir.filePath("bin/revelio");
+        // Nothing there: made, and no temporary link is left behind.
+        bool notCreated = true;
+        QCOMPARE(CommandLineTool::install(revelio.fileName(), to, &notCreated), QString());
+        QVERIFY(!notCreated);
+        QCOMPARE(QFileInfo(to).symLinkTarget(), revelio.fileName());
+        QVERIFY(!QFileInfo::exists(to + ".new") && !QFileInfo(to + ".new").isSymLink());
+        // An earlier Revelio is replaced.
+        QFile newer(dir.filePath("Revelio-2.AppImage"));
+        QVERIFY(newer.open(QIODevice::WriteOnly));
+        newer.close();
+        QCOMPARE(CommandLineTool::install(newer.fileName(), to), QString());
+        QCOMPARE(QFileInfo(to).symLinkTarget(), newer.fileName());
+        // A link to some other program stays, and the message says where it leads.
+        QVERIFY(QFile::remove(to));
+        QVERIFY(QFile::link(other.fileName(), to));
+        const QString message = CommandLineTool::install(revelio.fileName(), to);
+        QVERIFY2(message.contains(other.fileName()), qPrintable(message));
+        QCOMPARE(QFileInfo(to).symLinkTarget(), other.fileName());
+        // A file of its own stays too.
+        QVERIFY(QFile::remove(to));
+        QFile own(to);
+        QVERIFY(own.open(QIODevice::WriteOnly));
+        own.close();
+        QVERIFY(CommandLineTool::install(revelio.fileName(), to).contains("left alone"));
+        QVERIFY(!QFileInfo(to).isSymLink());
+    }
+
+    void anAppImageOfAnotherProgramIsNotOurCommand()
+    {
+#ifdef Q_OS_LINUX
+        QTemporaryDir home;
+        QFile image(home.filePath("Other.AppImage"));
+        QVERIFY(image.open(QIODevice::WriteOnly));
+        image.close();
+        const QByteArray oldImage = qgetenv("APPIMAGE"), oldDir = qgetenv("APPDIR");
+        const auto restore = qScopeGuard([&] {
+            oldImage.isNull() ? qunsetenv("APPIMAGE") : qputenv("APPIMAGE", oldImage);
+            oldDir.isNull() ? qunsetenv("APPDIR") : qputenv("APPDIR", oldDir);
+        });
+        qputenv("APPIMAGE", QFile::encodeName(image.fileName()));
+        qputenv("APPDIR", QFile::encodeName(home.path())); // some other AppImage's folder
+        QVERIFY(CommandLineTool::target().isEmpty()); // this program is not inside it
+        qunsetenv("APPDIR");
+        QVERIFY(CommandLineTool::target().isEmpty());
+#else
+        QSKIP("AppImages are for Linux");
 #endif
     }
 
@@ -477,6 +545,29 @@ private slots:
             QCoreApplication::sendEvent(qApp, &event);
         }
         QTRY_COMPARE(status(window), QStringLiteral("1 of 2   100%"));
+        window.close();
+    }
+
+    void finderFilesCanOpenInANewWindow()
+    {
+        QSettings().setValue("session/newWindowPerOpen", true);
+        MainWindow window;
+        window.show();
+        auto count = [] {
+            int n = 0;
+            for (QWidget *w : QApplication::topLevelWidgets())
+                n += qobject_cast<MainWindow *>(w) && w->isVisible();
+            return n;
+        };
+        QCOMPARE(count(), 1);
+        QFileOpenEvent event(file("one/a.png"));
+        QCoreApplication::sendEvent(qApp, &event);
+        QTRY_COMPARE(count(), 2);
+        QVERIFY(window.windowTitle() != QStringLiteral("a.png - Revelio")); // the first one is left alone
+        QSettings().remove("session/newWindowPerOpen");
+        for (QWidget *w : QApplication::topLevelWidgets())
+            if (w != &window && qobject_cast<MainWindow *>(w))
+                w->close();
         window.close();
     }
 
