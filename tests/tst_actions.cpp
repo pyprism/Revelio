@@ -466,6 +466,8 @@ private slots:
         QTRY_VERIFY(QFile::exists(dir.filePath("new.png")));
         QTRY_COMPARE(name(), QStringLiteral("new.png"));
         QTRY_VERIFY(view()->hasImage());
+        // The old picture stays until the renamed file is shown; a file operation waits for it.
+        QTRY_COMPARE(QFileInfo(view()->path()).fileName(), QStringLiteral("new.png"));
         // Answering No keeps the file.
         answer<QMessageBox>([](QMessageBox *box) { box->button(QMessageBox::No)->click(); });
         trigger("delete");

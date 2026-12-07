@@ -372,6 +372,9 @@ private slots:
 
     void anotherProgramsLinkIsNotReplaced()
     {
+#ifdef Q_OS_WIN
+        QSKIP("Windows has no command link to replace; the installer handles it.");
+#endif
         QTemporaryDir dir;
         QFile revelio(dir.filePath("Revelio-1.AppImage"));
         QVERIFY(revelio.open(QIODevice::WriteOnly));

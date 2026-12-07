@@ -908,6 +908,23 @@ private slots:
                      qPrintable(QString::number(probe.list->visualItemRect(probe.list->item(2)).height())));
     }
 
+    void i67_aWindowClosedRightAfterOpeningIsSafe()
+    {
+        // Work on other threads (the file size, the recent files) finds the window gone.
+        QImage image(16, 16, QImage::Format_RGB32);
+        image.fill(Qt::green);
+        QTemporaryDir dir;
+        QVERIFY(image.save(dir.filePath("a.png")));
+        for (int i = 0; i < 40; ++i) {
+            auto *window = new MainWindow;
+            window->show();
+            window->open({dir.filePath("a.png")});
+            QTest::qWait(i % 4); // sometimes before the picture is shown, sometimes after
+            delete window;
+        }
+        QTest::qWait(200); // whatever was still running has finished
+    }
+
     void i65_changedFileGetsANewThumbnailAndBrokenOnesAreNotRetried()
     {
         QTemporaryDir dir;

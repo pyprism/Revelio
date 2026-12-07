@@ -293,6 +293,9 @@ private slots:
     // A newcomer is told that the first one has its files, so that none is lost.
     void theFirstOneAnswersTheFilesItGathers()
     {
+#ifdef Q_OS_WIN
+        QSKIP("Windows names the pipe from the profile folder, not from HOME: checked on other systems.");
+#endif
         QTemporaryDir home, runtime;
         QProcessEnvironment env = environment(home.path());
         env.insert("XDG_RUNTIME_DIR", runtime.path());
@@ -320,6 +323,9 @@ private slots:
 
     void theFirstOneStillTakesFilesThatComeLater()
     {
+#ifdef Q_OS_WIN
+        QSKIP("Windows names the pipe from the profile folder, not from HOME: checked on other systems.");
+#endif
         // The first one shows its window at once and goes on listening for a while, so a
         // process started late (Explorer on a slow machine) still joins it.
         QTemporaryDir home, runtime;
