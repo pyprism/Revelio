@@ -98,15 +98,22 @@ void MainWindow::openRequest(const CommandLine::Request &request)
         place([&] { open(files); });
     for (const QString &folder : std::as_const(folders))
         place([&] { open({folder}); });
+    // A slideshow asked for with a web address runs on what is downloaded, in its own tab:
+    // not on what the window showed before, and not before the image is there.
+    const bool slideshowOfDownload = request.slideshow && !request.urls.isEmpty();
     if (!request.urls.isEmpty()) {
         if (first >= 0)
             newTab(); // the download lands in a tab of its own
+        if (slideshowOfDownload)
+            m_slideshowAfterDownload = std::chrono::milliseconds(request.intervalMs);
         openUrl(QUrl(request.urls.constFirst()));
+        if (!m_download) // refused or declined: no download will come to start it
+            m_slideshowAfterDownload.reset();
     } else if (first >= 0) {
         switchToTab(first);
     }
 
-    if (request.slideshow) {
+    if (request.slideshow && !slideshowOfDownload) {
         m_slideshowWhenReady = std::chrono::milliseconds(request.intervalMs);
         startSlideshowWhenReady();
     }
