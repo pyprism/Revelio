@@ -149,6 +149,7 @@ void MainWindow::applyMemoryMode()
     if (m_lowMemory)
         limit = qMin(limit, 48);
     m_pipeline.setCacheLimit(limit);
+    m_thumbs.setMaxCost(qMax(1, limit / 4) * 1024); // thumbnails may take a quarter of it, in KiB
     m_pipeline.setPreload(Settings::preload.value() && !m_lowMemory && !m_powerSaving);
     m_view->setAnimatedZoom(Settings::animatedZoom.value() && !m_powerSaving);
 }
@@ -166,16 +167,19 @@ void MainWindow::refreshFileList()
         QPixmap blank(m_fileList->iconSize());
         blank.fill(Qt::transparent);
         const QIcon placeholder(blank);
+        const bool pictures = Settings::thumbnails.value();
         for (const QString &path : files) {
-            const QPixmap *cached = m_thumbs.object(path);
-            auto *item = new QListWidgetItem(cached ? QIcon(*cached) : placeholder, QFileInfo(path).fileName(), m_fileList);
+            const Thumbnail *kept = pictures ? m_thumbs.object(path) : nullptr;
+            const QPixmap *cached = kept && !kept->pixmap.isNull() ? &kept->pixmap : nullptr;
+            auto *item = new QListWidgetItem(cached ? QIcon(*cached) : pictures ? placeholder : QIcon(), QFileInfo(path).fileName(), m_fileList);
             item->setData(Qt::UserRole, path);
             item->setData(Qt::UserRole + 1, cached != nullptr);
             item->setToolTip(QDir::toNativeSeparators(path));
         }
         m_listed = files;
     }
-    m_thumbTimer.start(); // the thumbnails of the rows in sight
+    if (!m_thumbTimer.isActive()) // not pushed back by every status update
+        m_thumbTimer.start(); // the thumbnails of the rows in sight
     const int index = m_playlist.index();
     if (index >= 0 && index < m_fileList->count()
         && m_fileList->selectedItems().size() <= 1) {
