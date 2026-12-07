@@ -92,7 +92,7 @@ Then open any picture with Revelio, or drop a folder onto its window. To tune th
 
 ## Made for color-blind eyes
 
-Revelio gives color-blind viewers three tools. Use any of them alone or together.
+Revelio gives color-blind viewers three main tools and some helpers. Use any of them alone or together.
 
 ### 1. Colors corrected for your eyes
 
@@ -103,6 +103,9 @@ dots with shapes hidden in them.
   <img src=".github/assets/colorvision-tuning.png" alt="The tuning window: four panels, A to D, each with three dot plates. Each panel shows the plates through a different correction, and you pick the one where the shapes are clearest." width="720">
 </p>
 
+0. Turn off anything that tints the screen first (night light, blue-light filter, True Tone), and use
+   your normal brightness. If you already know your type from a test or an eye doctor, choose
+   **I Know My Type** and skip the panels.
 1. Pick the panel where the shapes stand out most. That tells Revelio which colors you confuse:
    red-weak (protan), green-weak (deutan) or blue-weak (tritan).
 2. Pick the weakest panel where you can still see every shape. That sets the strength, so mild
@@ -127,6 +130,15 @@ turns everything else gray, so you can find every red berry, warning sign or cha
 glance. Press **G** again to see all colors, or pick a family from **View › Color Vision ›
 Highlight Only**.
 
+### Helpers
+
+- **View › Color Vision › Show Patterns for Colors** gives each family of colors a texture of its
+  own (red horizontal lines, orange vertical lines, and so on), so you can tell areas apart
+  without their colors. Pictures at a small size get fine textures; zoom in for clearer ones.
+- **View › Color Vision › Simulate Color Blindness** shows the picture as a red-weak, green-weak or
+  blue-weak viewer sees it. With correction on, you see the corrected picture that way, which is a
+  quick check of what the correction does. It is not saved and the info line says so.
+
 ### What it changes, and what it doesn't
 
 - **Only the screen changes.** Saved files, copies, the histogram and the color readout keep the
@@ -135,7 +147,10 @@ Highlight Only**.
   the tuning is not a medical test.
 - **It does not slow you down.** Revelio corrects the next pictures while it preloads them, so
   they still appear the moment you press a key.
-- File list thumbnails stay uncorrected, so they load as quickly as before.
+- File List pictures stay uncorrected unless you turn on **Apply color correction to the pictures in
+  the File List** in Preferences.
+- It has not been tested with color-blind volunteers or against clinical plates. Treat it as a
+  help, and tell us what works for you.
 
 The correction is daltonization based on a published model of color vision deficiency (Machado,
 Oliveira and Fernandes, 2009), with correction matrices checked against simulated viewers for all
@@ -314,7 +329,7 @@ nothing could be opened, and 2 for a mistake in the options.
 | `.deb`, `.rpm` | Installed as `/usr/bin/revelio`, with a manual page and bash, zsh and fish completions |
 | AppImage | **Help › Install Command Line Tool** links `~/.local/bin/revelio` to the AppImage |
 | macOS | **Revelio › Install Command Line Tool**, or `sudo ln -sf /Applications/Revelio.app/Contents/Resources/revelio /usr/local/bin/revelio` |
-| Windows | The installer adds Revelio to your PATH; open a new terminal afterwards |
+| Windows | The installer can add Revelio to your PATH (an option on its page, off by default); open a new terminal afterwards |
 
 </details>
 
@@ -374,9 +389,11 @@ for example).
 
 </details>
 
-## License
+## Credits
 
-Copyright (C) 2026 Ashutosh Das
+- [wasi0013](https://github.com/wasi0013): the application icon and the overhaul of the interface design.
+
+## License
 
 Revelio is free software; you can redistribute it and/or modify it under the terms of the GNU
 General Public License as published by the Free Software Foundation; either version 2 of the
