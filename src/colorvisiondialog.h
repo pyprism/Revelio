@@ -32,6 +32,7 @@ private:
     QWidget *introPage();
     QWidget *typePage();
     QWidget *strengthPage();
+    QWidget *directPage();
     QWidget *resultPage();
     void chooseType(ColorVision::Type type);
     void chooseAmount(double amount);
