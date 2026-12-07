@@ -307,7 +307,20 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &commands, QWidget *parent
            << check(viewing, tr("Fade from one image to the next"), Settings::fade,
                     tr("A short fade while browsing. Off in power saving and low memory modes."))
            << check(viewing, tr("Animate zooming"), Settings::animatedZoom)
-           << check(viewing, tr("Remember the zoom level between runs"), Settings::rememberZoom);
+           << check(viewing, tr("Remember the zoom level between runs"), Settings::rememberZoom)
+           << check(viewing, tr("Info line: file name"), Settings::infoName)
+           << check(viewing, tr("Info line: image size in pixels"), Settings::infoDimensions)
+           << check(viewing, tr("Info line: file size"), Settings::infoFileSize)
+           << check(viewing, tr("Info line: color under the pointer"), Settings::infoPixel)
+           << check(viewing, tr("Info line: position in the folder"), Settings::infoPosition)
+           << check(viewing, tr("Info line: zoom level"), Settings::infoZoom)
+           << check(viewing, tr("Info line: page, frame, tilt, selection and filters"), Settings::infoDetails);
+
+    checks << check(viewing, tr("Show pictures in the File List"), Settings::thumbnails,
+                    tr("Small previews next to the file names. Off: names only, and nothing is decoded for the list."))
+           << check(viewing, tr("Apply color correction to the pictures in the File List"),
+                    Settings::colorVisionThumbnails,
+                    tr("Uses the correction set under View > Color Vision, and its simulation."));
 
     // Slideshow
     QFormLayout *slideshow = page(tr("Slideshow"));
@@ -333,7 +346,9 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &commands, QWidget *parent
            << check(startup, tr("Restore windows and tabs"), Settings::restoreTabs,
                     tr("As they were at the last change."))
            << check(startup, tr("Open new files in the running window"), Settings::singleInstance,
-                    tr("Instead of a new window for each file opened from outside."));
+                    tr("Instead of a new window for each file opened from outside."))
+           << check(startup, tr("Open each file from outside in a new window"), Settings::newWindowPerOpen,
+                    tr("Files opened from Finder, Explorer or another program. Wins over the option above."));
 
     // Performance
     QFormLayout *performance = page(tr("Performance"));
@@ -385,6 +400,12 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &commands, QWidget *parent
     conflictNote->setPalette(warn);
     auto *resetKeys = new QPushButton(tr("Reset All Keys"));
     resetKeys->setObjectName(QStringLiteral("resetKeys"));
+    auto *keySearch = new QLineEdit;
+    keySearch->setObjectName(QStringLiteral("shortcutSearch"));
+    keySearch->setPlaceholderText(tr("Find a command or a key"));
+    keySearch->setAccessibleName(tr("Find a shortcut"));
+    keySearch->setClearButtonEnabled(true);
+    keyboard->addRow(keySearch);
     keyboard->addRow(table);
     keyboard->addRow(conflictNote);
     keyboard->addRow(resetKeys);
@@ -432,10 +453,16 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &commands, QWidget *parent
                 row.form->setRowVisible(index, match);
             found[forms.indexOf(row.form)] = found[forms.indexOf(row.form)] || match;
         }
+        // The search over all pages decides whether the page stays; the one on the page also
+        // narrows its list.
+        const QString own = keySearch->text().trimmed();
+        auto matches = [=](int row, const QString &text) {
+            return text.isEmpty() || table->item(row, 0)->text().contains(text, Qt::CaseInsensitive)
+                   || edits[row]->keySequence().toString(QKeySequence::NativeText).contains(text, Qt::CaseInsensitive);
+        };
         for (int row = 0; row < actions.size(); ++row) {
-            const bool match = wanted.isEmpty() || table->item(row, 0)->text().contains(wanted, Qt::CaseInsensitive)
-                               || edits[row]->keySequence().toString(QKeySequence::NativeText).contains(wanted, Qt::CaseInsensitive);
-            table->setRowHidden(row, !match);
+            const bool match = matches(row, wanted);
+            table->setRowHidden(row, !(match && matches(row, own)));
             found[keyboardPage] = found[keyboardPage] || match;
         }
         for (int page = 0; page < forms.size(); ++page)
@@ -447,6 +474,7 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &commands, QWidget *parent
             categories->setCurrentRow(int(found.indexOf(true)));
     };
     connect(search, &QLineEdit::textChanged, this, filter);
+    connect(keySearch, &QLineEdit::textChanged, this, [=] { filter(search->text()); });
     connect(categories, &QListWidget::currentRowChanged, this, [pages](int row) {
         if (row >= 0) {
             pages->setCurrentIndex(row);
