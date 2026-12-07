@@ -1254,6 +1254,14 @@ bool MainWindow::shownFileIsOnScreen() const
     return !m_view->hasImage() || m_view->path() == m_shownPath;
 }
 
+bool MainWindow::canActOnShownFile()
+{
+    if (shownFileIsOnScreen())
+        return true;
+    notify(tr("Wait for the picture to be shown"), 1500); // not silently dropped
+    return false;
+}
+
 // The file left this folder: drop it from the list, wherever it now is in it.
 void MainWindow::forgetFile(const QString &path)
 {
@@ -1281,7 +1289,7 @@ void MainWindow::runFileOperation(std::function<QString()> work,
 
 void MainWindow::renameFile()
 {
-    if (!shownFileIsOnScreen())
+    if (!canActOnShownFile())
         return;
     const QString path = m_shownPath;
     if (path.isEmpty() || m_fileBusy)
@@ -1321,7 +1329,7 @@ void MainWindow::renameFile()
 
 void MainWindow::copyOrMove(bool move)
 {
-    if (!shownFileIsOnScreen())
+    if (!canActOnShownFile())
         return;
     const QString path = m_shownPath;
     if (path.isEmpty() || m_fileBusy)
@@ -1373,7 +1381,7 @@ void MainWindow::copyOrMove(bool move)
 
 void MainWindow::removeFile(bool permanently)
 {
-    if (!shownFileIsOnScreen())
+    if (!canActOnShownFile())
         return;
     const QString path = m_shownPath;
     if (path.isEmpty() || m_fileBusy)
