@@ -263,6 +263,7 @@ private:
     std::function<void()> holdStill();
     bool canActOnShownImage() const;
     bool shownFileIsOnScreen() const;
+    bool canActOnShownFile(); // as above, and says so when it must wait
     // Runs a file operation off the interface thread. Only one at a time.
     void runFileOperation(std::function<QString()> work, std::function<void(const QString &)> done);
     void forgetFile(const QString &path);
