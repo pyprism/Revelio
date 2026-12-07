@@ -188,6 +188,76 @@ private slots:
         QVERIFY(!QSettings().value("ui/infoLine").toBool());
     }
 
+
+    void infoLinePartsCanBeLeftOut()
+    {
+        MainWindow window;
+        window.show();
+        openFolder(window);
+        auto *facts = window.statusBar()->findChild<QLabel *>(QStringLiteral("fileInfo"));
+        auto change = [&](const char *key, bool on) {
+            QSettings().setValue(key, on);
+            QMetaObject::invokeMethod(&window, "applySettings", Qt::DirectConnection);
+        };
+        // Everything is on by default.
+        QVERIFY(facts->text().contains("a.png") && facts->text().contains("20 × 20"));
+        QVERIFY(status(window).contains("1 of 3") && status(window).contains("%"));
+        change("ui/infoName", false);
+        QVERIFY(!facts->text().contains("a.png"));
+        QVERIFY(facts->text().contains("20 × 20"));
+        change("ui/infoDimensions", false);
+        QVERIFY(!facts->text().contains("20 × 20"));
+        change("ui/infoFileSize", false);
+        QVERIFY(facts->text().isEmpty());
+        change("ui/infoZoom", false);
+        QVERIFY(!status(window).contains("%"));
+        change("ui/infoPosition", false);
+        QVERIFY(!status(window).contains("1 of 3"));
+        change("ui/infoName", true);
+        QVERIFY(facts->text().contains("a.png")); // and back
+        // The color under the pointer.
+        auto *pixel = window.statusBar()->findChild<QLabel *>(QStringLiteral("pixel"));
+        change("ui/infoPixel", false);
+        QTest::mouseMove(view(window), view(window)->rect().center() - QPoint(3, 3));
+        QTest::mouseMove(view(window), view(window)->rect().center());
+        QTest::qWait(100);
+        QVERIFY(!pixel->isVisible());
+    }
+
+
+    void fileListPicturesCanBeTurnedOff()
+    {
+        MainWindow window;
+        window.resize(900, 700);
+        window.show();
+        openFolder(window);
+        action(window, QStringLiteral("fileList"))->trigger();
+        QListWidget *list = nullptr;
+        auto find = [&] {
+            for (auto *l : window.findChildren<QListWidget *>())
+                if (!list || l->count() > list->count())
+                    list = l;
+            return list && list->count() == 3;
+        };
+        QTRY_VERIFY(find());
+        auto pictures = [&] {
+            int n = 0;
+            for (int i = 0; i < list->count(); ++i)
+                n += list->item(i)->data(Qt::UserRole + 1).toBool();
+            return n;
+        };
+        QTRY_COMPARE(pictures(), 3); // on by default
+        QSettings().setValue("ui/thumbnails", false);
+        QMetaObject::invokeMethod(&window, "applySettings", Qt::DirectConnection);
+        QTest::qWait(200);
+        QCOMPARE(pictures(), 0);
+        for (int i = 0; i < list->count(); ++i)
+            QVERIFY(list->item(i)->icon().isNull());
+        QSettings().setValue("ui/thumbnails", true);
+        QMetaObject::invokeMethod(&window, "applySettings", Qt::DirectConnection);
+        QTRY_COMPARE(pictures(), 3);
+    }
+
     void colorsCopyInTheFormatsPeoplePaste()
     {
         MainWindow window;
@@ -237,7 +307,7 @@ private slots:
         auto *start = window.findChild<StartScreen *>();
         QVERIFY(start);
         QTRY_VERIFY(start->isVisible());
-        QCOMPARE(start->recentList()->count(), 1); // the missing one is left out
+        QTRY_COMPARE(start->recentList()->count(), 1); // the missing one is left out; found off the GUI thread
         // Enter on a recent item opens it.
         start->recentList()->setFocus();
         start->recentList()->setCurrentRow(0);
@@ -583,6 +653,51 @@ private slots:
         QCOMPARE(QSettings().value("ui/preferencesPage").toInt(), 2);
     }
 
+    void keyboardPageHasItsOwnSearch()
+    {
+        MainWindow window;
+        const QList<QAction *> actions{action(window, QStringLiteral("next")), action(window, QStringLiteral("random")),
+                                       action(window, QStringLiteral("previous"))};
+        SettingsDialog dialog(actions);
+        dialog.show();
+        auto *table = dialog.findChild<QTableWidget *>(QStringLiteral("shortcutTable"));
+        auto *find = dialog.findChild<QLineEdit *>(QStringLiteral("shortcutSearch"));
+        QVERIFY(table && find);
+        QVERIFY(!find->accessibleName().isEmpty());
+        auto hidden = [&] {
+            QList<int> rows;
+            for (int i = 0; i < table->rowCount(); ++i)
+                if (table->isRowHidden(i))
+                    rows << i;
+            return rows;
+        };
+        QVERIFY(hidden().isEmpty());
+        QList<int> others; // every row but Random, whatever the order
+        for (int i = 0; i < table->rowCount(); ++i)
+            if (!table->item(i, 0)->text().contains(QStringLiteral("Random")))
+                others << i;
+        QCOMPARE(others.size(), 2);
+        find->setText(QStringLiteral("random")); // by name
+        QCOMPARE(hidden(), others);
+        find->setText(QStringLiteral("zzzz"));
+        QCOMPARE(hidden().size(), 3);
+        find->clear();
+        QVERIFY(hidden().isEmpty());
+        // By key: the one the first command has.
+        const QString keys = qobject_cast<QKeySequenceEdit *>(table->cellWidget(0, 1))->keySequence()
+                                 .toString(QKeySequence::NativeText);
+        QVERIFY(!keys.isEmpty());
+        find->setText(keys);
+        QVERIFY(!table->isRowHidden(0));
+        // The search over all pages and this one work together, and the page stays while typing.
+        auto *all = dialog.findChild<QLineEdit *>(QStringLiteral("preferencesSearch"));
+        find->setText(QStringLiteral("random"));
+        all->setText(QStringLiteral("previous"));
+        QCOMPARE(hidden().size(), 3); // no row matches both
+        all->clear();
+        QCOMPARE(hidden(), others);
+    }
+
     void preferencesWarnOfKeyConflictsAsTheyHappen()
     {
         MainWindow window;
@@ -823,6 +938,81 @@ private slots:
         normal.findChild<QPushButton *>("allSame")->click();
         QCOMPARE(normal.type(), ColorVision::Type::None);
         QVERIFY(normal.findChild<QLabel *>("summary")->text().contains("No correction needed"));
+    }
+
+    void aTypeCanBeChosenWithoutTheTest()
+    {
+        ColorVisionDialog dialog{QImage()};
+        dialog.show();
+        dialog.findChild<QPushButton *>("direct")->click();
+        dialog.findChild<QPushButton *>("direct2")->click(); // green-weak
+        QCOMPARE(dialog.type(), ColorVision::Type::Deutan);
+        QCOMPARE(dialog.amount(), 0.75);
+        QVERIFY(dialog.findChild<QLabel *>("summary")->text().contains("green-weak"));
+        dialog.findChild<QPushButton *>("save")->click();
+        QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    }
+
+    void simulationAndPatternsAreInTheColorVisionMenu()
+    {
+        MainWindow window;
+        window.resize(900, 700);
+        window.show();
+        openFolder(window);
+        QVERIFY(ColorVision::display().seenAs.isIdentity());
+        action(window, QStringLiteral("simulate1"))->trigger(); // red-weak
+        QVERIFY(!ColorVision::display().seenAs.isIdentity());
+        QVERIFY(action(window, QStringLiteral("simulate1"))->isChecked());
+        QTRY_VERIFY(status(window).contains("simulating"));
+        QVERIFY(!action(window, QStringLiteral("correctColors"))->isChecked()); // not a correction
+        action(window, QStringLiteral("simulate0"))->trigger();
+        QVERIFY(ColorVision::display().seenAs.isIdentity());
+        QTRY_VERIFY(!status(window).contains("simulating"));
+        action(window, QStringLiteral("colorPatterns"))->trigger();
+        QVERIFY(ColorVision::display().patterns);
+        QVERIFY(QSettings().value("colorVision/patterns").toBool());
+        action(window, QStringLiteral("colorPatterns"))->trigger();
+        QVERIFY(!ColorVision::display().patterns);
+        QSettings().remove("colorVision/patterns");
+    }
+
+    void fileListPicturesFollowTheCorrectionIfAsked()
+    {
+        QTemporaryDir dir;
+        QImage image(48, 48, QImage::Format_RGB32);
+        image.fill(qRgb(200, 60, 40));
+        for (const char *name : {"a.png", "b.png"})
+            QVERIFY(image.save(dir.filePath(QString::fromLatin1(name))));
+        MainWindow window;
+        window.resize(900, 700);
+        window.show();
+        window.open({dir.filePath("a.png")});
+        action(window, QStringLiteral("fileList"))->trigger();
+        QListWidget *list = nullptr;
+        auto find = [&] {
+            for (auto *l : window.findChildren<QListWidget *>())
+                if (!list || l->count() > list->count())
+                    list = l;
+            return list && list->count() == 2;
+        };
+        QTRY_VERIFY(find());
+        auto firstColor = [&] {
+            const QImage icon = list->item(1)->icon().pixmap(48).toImage();
+            return icon.isNull() ? QRgb(0) : icon.pixel(icon.width() / 2, icon.height() / 2);
+        };
+        QTRY_VERIFY(list->item(1)->data(Qt::UserRole + 1).toBool());
+        const QRgb plain = firstColor();
+        action(window, QStringLiteral("simulate1"))->trigger();
+        QTest::qWait(500);
+        QCOMPARE(firstColor(), plain); // off by default: the pictures stay as they are
+        QSettings().setValue("colorVision/thumbnails", true);
+        QMetaObject::invokeMethod(&window, "applySettings", Qt::DirectConnection);
+        QTRY_VERIFY(firstColor() != plain);
+        QSettings().setValue("colorVision/thumbnails", false);
+        QMetaObject::invokeMethod(&window, "applySettings", Qt::DirectConnection);
+        QTRY_COMPARE(firstColor(), plain);
+        action(window, QStringLiteral("simulate0"))->trigger();
+        QSettings().remove("colorVision/thumbnails");
     }
 
     void zoomingInKeepsTheColorsCorrected()
