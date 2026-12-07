@@ -42,6 +42,10 @@ jobs:
           CXXFLAGS: ${{ matrix.flags }}
           CFLAGS: ${{ matrix.flags }}
         run: |
+          # The sanitizer's runtime sits next to the compiler. The configure step runs
+          # small programs it builds (Exiv2 does), so they need it too.
+          asan="$(ls -d "/c/Program Files/Microsoft Visual Studio/2022/"*/VC/Tools/MSVC/*/bin/Hostx64/x64 | tail -n 1)"
+          export PATH="$asan:$PATH"
           cmake -S . -B build -DREVELIO_SYSTEM_EXIV2=OFF -DCMAKE_TRY_COMPILE_CONFIGURATION=RelWithDebInfo
           cmake --build build --config RelWithDebInfo --parallel --target tst_mainwindow tst_ui
 
@@ -49,11 +53,13 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          # The sanitizer's runtime sits next to the compiler.
           asan="$(ls -d "/c/Program Files/Microsoft Visual Studio/2022/"*/VC/Tools/MSVC/*/bin/Hostx64/x64 | tail -n 1)"
           export PATH="$asan:$PATH"
+          failed=0
           for suite in mainwindow ui; do
             echo "::group::$suite"
-            "build/RelWithDebInfo/tst_$suite.exe" -v1 2>&1 | tail -n 80 || true
+            "build/RelWithDebInfo/tst_$suite.exe" -v1 > "$suite.log" 2>&1 || failed=1
+            grep -v "message location" "$suite.log" | tail -n 150
             echo "::endgroup::"
           done
+          exit $failed
