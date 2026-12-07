@@ -53,10 +53,16 @@ struct Display
 {
     Matrix correction;   // identity: none
     Hue highlight = Hue::None; // only this family keeps its colors; the rest turns gray
-    bool isNone() const { return correction.isIdentity() && highlight == Hue::None; }
+    Matrix seenAs;       // identity: none. How a viewer with a deficiency would see the result
+    bool patterns = false;     // each family of hues also gets a texture of its own
+    bool isNone() const
+    {
+        return correction.isIdentity() && seenAs.isIdentity() && highlight == Hue::None && !patterns;
+    }
     bool operator==(const Display &other) const
     {
-        return correction.m == other.correction.m && highlight == other.highlight;
+        return correction.m == other.correction.m && seenAs.m == other.seenAs.m && highlight == other.highlight
+               && patterns == other.patterns;
     }
 };
 
