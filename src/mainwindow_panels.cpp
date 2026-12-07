@@ -3,14 +3,17 @@
 
 // The panels around the image: one header style for all, File List thumbnails and grid.
 
+#include "colorvision.h"
 #include "imageloader.h"
 #include "mainwindow.h"
+#include "settings.h"
 
 #include "ui/overlay.h"
 #include "ui/panelheader.h"
 
 #include <QAction>
 #include <QDockWidget>
+#include <QFileInfo>
 #include <QGraphicsOpacityEffect>
 #include <QListWidget>
 #include <QPainter>
@@ -24,7 +27,25 @@ constexpr int kListIcon = 36;
 constexpr int kGridIcon = 96;
 
 // The picture centered on a square of its own, so rows and cells line up.
-QImage squareThumbnail(const QString &path)
+// The correction thumbnails follow, if the setting asks for it: the colors, not the
+// highlight or the patterns (those would remake them at every press). 0: none.
+ColorVision::Display thumbnailLook()
+{
+    ColorVision::Display look = ColorVision::display();
+    look.highlight = ColorVision::Hue::None;
+    look.patterns = false;
+    return Settings::colorVisionThumbnails.value() ? look : ColorVision::Display{};
+}
+quint64 lookKey(const ColorVision::Display &look)
+{
+    if (look.isNone())
+        return 0;
+    QByteArray bytes(reinterpret_cast<const char *>(look.correction.m.data()), 9 * sizeof(float));
+    bytes.append(reinterpret_cast<const char *>(look.seenAs.m.data()), 9 * sizeof(float));
+    return qHash(bytes, 0) | 1;
+}
+
+QImage squareThumbnail(const QString &path, const ColorVision::Display &look)
 {
     const LoadResult result = ImageLoader::decode(path, QSize(kThumbnail, kThumbnail), 0, false);
     if (result.image.isNull())
@@ -34,7 +55,9 @@ QImage squareThumbnail(const QString &path)
     square.fill(Qt::transparent);
     QPainter painter(&square);
     painter.drawImage((kThumbnail - scaled.width()) / 2, (kThumbnail - scaled.height()) / 2, scaled);
-    return square;
+    painter.end();
+    const QImage corrected = ColorVision::forDisplay(square, look);
+    return corrected.isNull() ? square : corrected;
 }
 } // namespace
 
@@ -94,55 +117,77 @@ void MainWindow::setFileListGrid(bool on)
     m_fileList->setWordWrap(false);
     m_fileList->setGridSize(on ? QSize(kGridIcon + 20, kGridIcon + 30) : QSize());
     m_fileList->setSpacing(on ? 0 : 1);
+    // The rows were sized for the other mode (blank pictures of its size); make them again.
+    m_listed.clear();
+    refreshFileList();
     m_thumbTimer.start();
 }
 
 void MainWindow::requestThumbnails()
 {
-    if (!m_fileList || !m_fileListDock->isVisible() || m_fileList->count() == 0)
+    if (!m_fileList || !m_fileListDock->isVisible() || m_fileList->count() == 0 || !Settings::thumbnails.value())
         return;
-    // The rows in sight, and a screen's worth past them.
+    // The rows in sight and a screen's worth above and below keep their pictures; the others
+    // let go of theirs, so what the list holds stays near what the cache may hold.
     const QRect area = m_fileList->viewport()->rect();
-    int first = m_fileList->row(m_fileList->itemAt(area.topLeft() + QPoint(4, 4)));
-    int last = m_fileList->row(m_fileList->itemAt(area.bottomRight() - QPoint(4, 4)));
-    if (first < 0)
-        first = 0;
-    if (last < 0)
-        last = m_fileList->count() - 1;
-    last = qMin(m_fileList->count() - 1, last + (last - first + 1));
-    for (int row = first; row <= last; ++row) {
+    const QRect near = area.adjusted(0, -area.height(), 0, area.height());
+    for (int row = 0; row < m_fileList->count(); ++row) {
         QListWidgetItem *item = m_fileList->item(row);
-        const QString path = item->data(Qt::UserRole).toString();
-        if (QPixmap *cached = m_thumbs.object(path)) {
-            if (!item->data(Qt::UserRole + 1).toBool()) {
-                item->setIcon(QIcon(*cached));
+        if (near.intersects(m_fileList->visualItemRect(item))) {
+            requestThumbnail(item, row);
+        } else if (item->data(Qt::UserRole + 1).toBool()) {
+            item->setIcon(QIcon());
+            item->setData(Qt::UserRole + 1, false);
+        }
+    }
+}
+
+void MainWindow::requestThumbnail(QListWidgetItem *item, int row)
+{
+    const QString path = item->data(Qt::UserRole).toString();
+    const Thumbnail *cached = m_thumbs.object(path);
+    const ColorVision::Display look = thumbnailLook();
+    const quint64 key = lookKey(look);
+    const bool current = cached && cached->look == key; // not made under another correction
+    if (current && item->data(Qt::UserRole + 1).toBool())
+        return; // shown, and checked when it was put there
+    if (cached && !cached->pixmap.isNull()) {
+        item->setIcon(QIcon(cached->pixmap));
+        item->setData(Qt::UserRole + 1, true);
+    }
+    if (m_thumbsPending.contains(path))
+        return;
+    // A kept picture, or a file that could not be read, is made again only if the file changed.
+    const qint64 modified = current ? cached->modified : -1, size = current ? cached->size : -1;
+    m_thumbsPending.insert(path);
+    m_thumbPool.start([this, path, row, modified, size, look, key] {
+        const QFileInfo info(path);
+        const qint64 now = info.lastModified().toMSecsSinceEpoch(), bytes = info.size();
+        QImage image;
+        if (!m_cancelTools && (now != modified || bytes != size))
+            image = squareThumbnail(path, look);
+        const bool unchanged = now == modified && bytes == size;
+        QMetaObject::invokeMethod(this, [this, path, row, image, now, bytes, unchanged, key] {
+            m_thumbsPending.remove(path);
+            if (unchanged || !Settings::thumbnails.value())
+                return;
+            // A file that gives no picture is remembered, so that it is not tried again and again.
+            const QPixmap pixmap = image.isNull() ? QPixmap() : QPixmap::fromImage(image);
+            const int cost = qMax(1, int(image.sizeInBytes() / 1024));
+            m_thumbs.insert(path, new Thumbnail{pixmap, now, bytes, key}, cost); // may be refused
+            if (pixmap.isNull())
+                return;
+            // Usually still in the row it was asked for; the list may have changed since.
+            const auto holds = [&](QListWidgetItem *item) {
+                return item && item->data(Qt::UserRole).toString() == path;
+            };
+            QListWidgetItem *item = m_fileList->item(row);
+            for (int i = 0; !holds(item) && i < m_fileList->count(); ++i)
+                item = m_fileList->item(i);
+            if (holds(item)) {
+                item->setIcon(QIcon(pixmap));
                 item->setData(Qt::UserRole + 1, true);
             }
-            continue;
-        }
-        if (m_thumbsPending.contains(path))
-            continue;
-        m_thumbsPending.insert(path);
-        m_thumbPool.start([this, path, row] {
-            const QImage image = m_cancelTools ? QImage() : squareThumbnail(path);
-            QMetaObject::invokeMethod(this, [this, path, row, image] {
-                m_thumbsPending.remove(path);
-                if (image.isNull())
-                    return;
-                auto *pixmap = new QPixmap(QPixmap::fromImage(image));
-                m_thumbs.insert(path, pixmap, int(image.sizeInBytes() / 1024));
-                // Usually still in the row it was asked for; the list may have changed since.
-                const auto holds = [&](QListWidgetItem *item) {
-                    return item && item->data(Qt::UserRole).toString() == path;
-                };
-                QListWidgetItem *item = m_fileList->item(row);
-                for (int i = 0; !holds(item) && i < m_fileList->count(); ++i)
-                    item = m_fileList->item(i);
-                if (holds(item)) {
-                    item->setIcon(QIcon(*pixmap));
-                    item->setData(Qt::UserRole + 1, true);
-                }
-            }, Qt::QueuedConnection);
-        });
-    }
+        }, Qt::QueuedConnection);
+    });
 }
