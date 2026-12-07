@@ -17,8 +17,10 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QStyledItemDelegate>
+#include <QThreadPool>
 #include <QVBoxLayout>
 
 namespace {
@@ -180,26 +182,48 @@ void StartScreen::refresh()
                                                  : QStringLiteral("rgba(0,0,0,18)"),
                            quiet.name(QColor::HexArgb)));
 
-    m_recent->clear();
+    // Whether the recent files are still there is asked on a thread of its own: a network
+    // share that does not answer must not hold up the window. The list fills when it is known.
     const QStringList recent = Settings::recent.value();
-    for (const QString &path : recent) {
-        const QFileInfo info(path);
-        if (!info.exists())
-            continue;
-        auto *item = new QListWidgetItem(
-            Icons::get(info.isDir() ? QStringLiteral("folder") : QStringLiteral("image"), text),
-            QStringLiteral("%1   %2").arg(info.fileName(), shortened(info.absolutePath())));
-        item->setData(Qt::UserRole, path);
-        item->setData(kNameRole, info.fileName());
-        item->setData(kFolderRole, shortened(info.absolutePath()));
-        item->setToolTip(QDir::toNativeSeparators(path));
-        m_recent->addItem(item);
-        if (m_recent->count() == kRecent)
-            break;
-    }
-    m_recent->setFixedHeight(m_recent->count() > 0 ? m_recent->count() * m_recent->sizeHintForRow(0) + 4 : 0);
-    m_recent->setVisible(m_recent->count() > 0);
-    m_recentTitle->setVisible(m_recent->count() > 0);
+    const quint64 generation = ++m_generation;
+    QPointer<StartScreen> self(this);
+    QThreadPool::globalInstance()->start([self, recent, generation, text] {
+        struct Found
+        {
+            QString path;
+            bool folder;
+        };
+        QList<Found> found;
+        for (const QString &path : recent) {
+            const QFileInfo info(path);
+            if (info.exists())
+                found.append({path, info.isDir()});
+            if (found.size() == kRecent)
+                break;
+        }
+        QMetaObject::invokeMethod(self.data(), [self, found, generation, text] {
+            if (!self || generation != self->m_generation)
+                return; // asked again since
+            self->m_recent->clear();
+            for (const Found &entry : found) {
+                const QFileInfo info(entry.path);
+                const QString folder = shortened(info.absolutePath());
+                auto *item = new QListWidgetItem(
+                    Icons::get(entry.folder ? QStringLiteral("folder") : QStringLiteral("image"), text),
+                    QStringLiteral("%1   %2").arg(info.fileName(), folder));
+                item->setData(Qt::UserRole, entry.path);
+                item->setData(kNameRole, info.fileName());
+                item->setData(kFolderRole, folder);
+                item->setToolTip(QDir::toNativeSeparators(entry.path));
+                self->m_recent->addItem(item);
+            }
+            self->m_recent->setFixedHeight(self->m_recent->count() > 0
+                                               ? self->m_recent->count() * self->m_recent->sizeHintForRow(0) + 4
+                                               : 0);
+            self->m_recent->setVisible(self->m_recent->count() > 0);
+            self->m_recentTitle->setVisible(self->m_recent->count() > 0);
+        }, Qt::QueuedConnection);
+    });
 
     QStringList hints{tr("Drop images here")};
     if (QAction *shortcuts = m_lookup(QStringLiteral("shortcuts")); !keysOf(shortcuts).isEmpty())
