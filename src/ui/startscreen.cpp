@@ -201,6 +201,8 @@ void StartScreen::refresh()
             if (found.size() == kRecent)
                 break;
         }
+        if (!self)
+            return; // the screen is gone: a queued call needs a live object to go to
         QMetaObject::invokeMethod(self.data(), [self, found, generation, text] {
             if (!self || generation != self->m_generation)
                 return; // asked again since
