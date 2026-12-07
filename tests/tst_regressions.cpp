@@ -23,6 +23,8 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QListWidget>
+#include <QScrollBar>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStatusBar>
@@ -38,6 +40,20 @@
 #endif
 
 // One test per fixed defect, so that none of them comes back.
+// Thumbnails of a big folder: only what is near the view holds a picture.
+struct ListProbe
+{
+    QListWidget *list = nullptr;
+    int pictures() const
+    {
+        int n = 0;
+        for (int i = 0; i < list->count(); ++i)
+            n += list->item(i)->data(Qt::UserRole + 1).toBool();
+        return n;
+    }
+};
+
+
 class RegressionTest : public QObject
 {
     Q_OBJECT
@@ -211,7 +227,14 @@ private slots:
             window.findChild<QAction *>("batchRename")->trigger();
         } // closed while the renames may still be under way
         QTest::qWait(300); // their result arrives for a window that is gone
-        QVERIFY(QFile::exists(dir.filePath("renamed_003.png")) || QFile::exists(dir.filePath("c.png")));
+        // Whatever part of the renaming was done, no file was lost or made twice, and every
+        // name is one of the originals or one the pattern gives.
+        const QStringList names = QDir(dir.path()).entryList(QDir::Files, QDir::Name);
+        QCOMPARE(names.size(), 3);
+        for (const QString &name : names)
+            QVERIFY2(QStringList({"a.png", "b.png", "c.png", "renamed_001.png", "renamed_002.png", "renamed_003.png"})
+                         .contains(name),
+                     qPrintable(name));
     }
 
     void i43_hoveredColorShowsReadableName()
@@ -755,6 +778,170 @@ private slots:
             QCOMPARE(QFileInfo(copied).lastModified(), old);
             QCOMPARE(QFile::permissions(copied), before);
         }
+    }
+
+    void i61_fileOperationsWaitWhileTheOldImageIsStillShown()
+    {
+        QTemporaryDir dir;
+        QImage image(6000, 6000, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        for (const char *name : {"a.png", "b.png"})
+            QVERIFY(image.save(dir.filePath(QString::fromLatin1(name))));
+        MainWindow window;
+        window.show();
+        window.open({dir.filePath("a.png")});
+        QTRY_VERIFY(view(window)->hasImage());
+        window.findChild<QAction *>("next")->trigger();
+        // With the fade, a.png stays on screen while b.png loads: nothing may touch b.png yet.
+        QVERIFY(view(window)->path() != dir.filePath("b.png"));
+        bool asked = false;
+        QTimer::singleShot(0, [&] {
+            for (QWidget *widget : QApplication::topLevelWidgets())
+                if (auto *box = qobject_cast<QMessageBox *>(widget)) {
+                    asked = true;
+                    box->reject();
+                }
+        });
+        window.findChild<QAction *>("trash")->trigger();
+        QTest::qWait(50);
+        QVERIFY(!asked);
+        QVERIFY(QFile::exists(dir.filePath("b.png")));
+        // Once b.png is on screen it can be acted on again.
+        QTRY_COMPARE(view(window)->path(), dir.filePath("b.png"));
+        QSettings().setValue("confirm/trash", true);
+        QTimer::singleShot(0, [&] {
+            for (QWidget *widget : QApplication::topLevelWidgets())
+                if (auto *box = qobject_cast<QMessageBox *>(widget)) {
+                    asked = true;
+                    box->reject();
+                }
+        });
+        window.findChild<QAction *>("trash")->trigger();
+        QTest::qWait(50);
+        QVERIFY(asked);
+    }
+
+    void i62_noIconIsLookedUpWithAnEmptyName()
+    {
+        static QStringList messages;
+        messages.clear();
+        const QtMessageHandler previous = qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &text) {
+            messages << text;
+        });
+        {
+            MainWindow window;
+            window.show();
+            window.findChild<QAction *>("fileList")->setChecked(true);
+            QTest::qWait(100);
+        }
+        qInstallMessageHandler(previous);
+        for (const QString &text : std::as_const(messages))
+            QVERIFY2(!text.contains(QLatin1String("icons/ui/.svg")), qPrintable(text));
+    }
+
+    void i63_thumbnailCacheFollowsTheImageCacheSetting()
+    {
+        QSettings().setValue("cache/images", 64);
+        QSettings().setValue("memory/low", false);
+        MainWindow window;
+        QMetaObject::invokeMethod(&window, "applySettings", Qt::DirectConnection);
+        auto cost = [&] { return window.thumbnailCacheLimitKiB(); };
+        QCOMPARE(cost(), 16 * 1024); // a quarter of 64 MB
+        QSettings().setValue("cache/images", 0); // no image cache: still room for one thumbnail
+        QMetaObject::invokeMethod(&window, "applySettings", Qt::DirectConnection);
+        QVERIFY(cost() >= 1024);
+        QSettings().setValue("cache/images", 400);
+        QSettings().setValue("memory/low", true); // low memory keeps it small
+        QMetaObject::invokeMethod(&window, "applySettings", Qt::DirectConnection);
+        QVERIFY(cost() <= 12 * 1024);
+    }
+
+    void i64_gridMakesPicturesOnlyNearTheView()
+    {
+        QImage image(32, 32, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QTemporaryDir dir;
+        for (int i = 0; i < 600; ++i)
+            QVERIFY(image.save(dir.filePath(QStringLiteral("i%1.png").arg(i, 4, 10, QLatin1Char('0')))));
+        MainWindow window;
+        window.resize(900, 700);
+        window.show();
+        window.open({dir.filePath("i0000.png")});
+        QTRY_VERIFY(view(window)->hasImage());
+        QTRY_VERIFY(status(window).contains("of 600"));
+        window.findChild<QAction *>("fileListGrid")->trigger(); // shows the list as a grid
+        ListProbe probe;
+        for (auto *list : window.findChildren<QListWidget *>())
+            if (!probe.list || list->count() > probe.list->count())
+                probe.list = list;
+        QTRY_COMPARE(probe.list->count(), 600);
+        QTest::qWait(1500);
+        QVERIFY2(probe.pictures() > 0 && probe.pictures() < 300, qPrintable(QString::number(probe.pictures())));
+        // After going to the end, the top rows let go of theirs.
+        probe.list->verticalScrollBar()->setValue(probe.list->verticalScrollBar()->maximum());
+        QTRY_VERIFY(probe.list->item(0)->data(Qt::UserRole + 1).toBool() == false);
+        QTRY_VERIFY(probe.list->item(599)->data(Qt::UserRole + 1).toBool());
+        QVERIFY(probe.pictures() < 300);
+    }
+
+    void i66_gridCellsAreBigEnoughForThePictureAndName()
+    {
+        QImage image(64, 64, QImage::Format_RGB32);
+        image.fill(Qt::blue);
+        QTemporaryDir dir;
+        for (int i = 0; i < 6; ++i)
+            QVERIFY(image.save(dir.filePath(QStringLiteral("i%1.png").arg(i))));
+        MainWindow window;
+        window.resize(900, 700);
+        window.show();
+        window.open({dir.filePath("i0.png")});
+        QTRY_VERIFY(view(window)->hasImage());
+        window.findChild<QAction *>("fileList")->trigger(); // the list is made in list mode first
+        ListProbe probe;
+        for (auto *list : window.findChildren<QListWidget *>())
+            if (!probe.list || list->count() > probe.list->count())
+                probe.list = list;
+        QTRY_COMPARE(probe.list->count(), 6);
+        window.findChild<QAction *>("fileListGrid")->trigger();
+        // Rows sized for the small list pictures would cut the thumbnail and hide the name.
+        QTRY_VERIFY2(probe.list->visualItemRect(probe.list->item(2)).height() >= 96,
+                     qPrintable(QString::number(probe.list->visualItemRect(probe.list->item(2)).height())));
+    }
+
+    void i65_changedFileGetsANewThumbnailAndBrokenOnesAreNotRetried()
+    {
+        QTemporaryDir dir;
+        QImage red(32, 32, QImage::Format_RGB32), green(48, 48, QImage::Format_RGB32);
+        red.fill(Qt::red);
+        green.fill(Qt::green);
+        QVERIFY(red.save(dir.filePath("a.png")));
+        QFile broken(dir.filePath("b.png")); // not an image
+        QVERIFY(broken.open(QIODevice::WriteOnly));
+        broken.write("not a picture");
+        broken.close();
+        MainWindow window;
+        window.resize(900, 700);
+        window.show();
+        window.open({dir.filePath("a.png")});
+        QTRY_VERIFY(view(window)->hasImage());
+        window.findChild<QAction *>("fileList")->trigger();
+        ListProbe probe;
+        for (auto *list : window.findChildren<QListWidget *>())
+            if (!probe.list || list->count() > probe.list->count())
+                probe.list = list;
+        QTRY_COMPARE(probe.list->count(), 2);
+        QTRY_VERIFY(probe.list->item(0)->data(Qt::UserRole + 1).toBool());
+        QVERIFY(!probe.list->item(1)->data(Qt::UserRole + 1).toBool()); // no picture for it
+        const QImage before = probe.list->item(0)->icon().pixmap(QSize(32, 32)).toImage();
+        // The file is overwritten: the next look makes the picture again.
+        QTest::qWait(1100); // a later modification time
+        QVERIFY(green.save(dir.filePath("a.png")));
+        probe.list->item(0)->setIcon(QIcon());
+        probe.list->item(0)->setData(Qt::UserRole + 1, false);
+        QMetaObject::invokeMethod(&window, "requestThumbnails", Qt::DirectConnection);
+        QTRY_VERIFY(probe.list->item(0)->data(Qt::UserRole + 1).toBool());
+        QTRY_VERIFY(probe.list->item(0)->icon().pixmap(QSize(32, 32)).toImage().pixelColor(16, 16) == QColor(Qt::green));
+        QVERIFY(before.pixelColor(16, 16) == QColor(Qt::red));
     }
 };
 
