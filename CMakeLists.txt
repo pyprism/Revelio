@@ -257,7 +257,8 @@ foreach(_var _nsis_install _nsis_uninstall)
 endforeach()
 set(CPACK_NSIS_EXTRA_INSTALL_COMMANDS "${_nsis_install}")
 # Offer to put the bin folder (with revelio.com) on the PATH; packaging/windows holds the
-# options page, on which adding it for the current user is chosen beforehand.
+# options page, on which "do not add" is chosen beforehand: the bin folder also holds Qt and runtime
+# DLLs that other programs would otherwise find through the PATH.
 set(CPACK_NSIS_MODIFY_PATH ON)
 list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows")
 set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS "${_nsis_uninstall}")
