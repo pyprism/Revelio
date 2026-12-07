@@ -82,15 +82,35 @@ int wmain()
 
     std::wstring command = L"\"" + program + L"\" " + arguments();
 
-    STARTUPINFOW startup = {};
-    startup.cb = sizeof startup;
-    startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdInput = inheritable(STD_INPUT_HANDLE);
-    startup.hStdOutput = inheritable(STD_OUTPUT_HANDLE);
-    startup.hStdError = inheritable(STD_ERROR_HANDLE);
+    // Only the three standard handles go to the program, not whatever else can be inherited.
+    STARTUPINFOEXW startup = {};
+    startup.StartupInfo.cb = sizeof startup;
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = inheritable(STD_INPUT_HANDLE);
+    startup.StartupInfo.hStdOutput = inheritable(STD_OUTPUT_HANDLE);
+    startup.StartupInfo.hStdError = inheritable(STD_ERROR_HANDLE);
+    HANDLE handles[3];
+    DWORD count = 0;
+    for (HANDLE handle : {startup.StartupInfo.hStdInput, startup.StartupInfo.hStdOutput, startup.StartupInfo.hStdError}) {
+        bool listed = false;
+        for (DWORD i = 0; i < count; ++i)
+            listed = listed || handles[i] == handle;
+        if (handle && !listed)
+            handles[count++] = handle;
+    }
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::string storage(size, '\0');
+    startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    bool listReady = count > 0 && InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &size)
+                     && UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles,
+                                                  count * sizeof(HANDLE), nullptr, nullptr);
+    if (!listReady)
+        startup.lpAttributeList = nullptr;
     PROCESS_INFORMATION process = {};
-    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr,
-                        &startup, &process)) {
+    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE,
+                        startup.lpAttributeList ? EXTENDED_STARTUPINFO_PRESENT : 0, nullptr, nullptr,
+                        &startup.StartupInfo, &process)) {
         std::fwprintf(stderr, L"revelio: %ls could not be started.\n", program.c_str());
         return 1;
     }
