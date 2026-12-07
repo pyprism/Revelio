@@ -135,6 +135,8 @@ void MainWindow::openUrl(const QUrl &url, bool askFirst)
 void MainWindow::downloadFinished(QNetworkReply *reply, const QUrl &url)
 {
     reply->deleteLater();
+    // A slideshow asked for with the address starts once the image has come, if it does.
+    const auto slideshow = std::exchange(m_slideshowAfterDownload, std::nullopt);
     const QString stored = m_downloads ? m_downloads->filePath(
         QStringLiteral("download-%1").arg(quintptr(reply), 0, 16)) : QString();
     auto fail = [&](const QString &text) {
@@ -176,4 +178,8 @@ void MainWindow::downloadFinished(QNetworkReply *reply, const QUrl &url)
         return;
     }
     openCollection({target}, tr("Downloaded from %1").arg(url.host()));
+    if (slideshow) {
+        m_slideshowWhenReady = *slideshow;
+        startSlideshowWhenReady();
+    }
 }
