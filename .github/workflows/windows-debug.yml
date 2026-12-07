@@ -69,9 +69,12 @@ jobs:
             $log = Get-Content "$suite.log" -ErrorAction SilentlyContinue
             $log | Select-String '^(FAIL!|Totals)'
             Write-Output "::endgroup::"
-            # A crash ends the run before its totals; a failed test shows in them.
+            # A crash prints the marker on a line of its own (the debugger also echoes the
+            # command that holds it, on a line that starts with its prompt); it ends the run
+            # before its totals. A failed test shows in the totals.
+            $crashed = $output | Where-Object { $_.Line.Trim() -eq '>>> CRASH' }
             $totals = $log | Select-String '^Totals: \d+ passed, (\d+) failed'
-            if ($output -match '>>> CRASH' -or -not $totals -or $totals.Matches[0].Groups[1].Value -ne '0') {
+            if ($crashed -or -not $totals -or $totals.Matches[0].Groups[1].Value -ne '0') {
               Write-Output "::error::tst_$suite crashed or failed"
               $failed = $true
             }
