@@ -14,6 +14,9 @@
 #include <QMenu>
 
 namespace {
+// A check of what a viewer with a deficiency sees; for this run only, never saved.
+ColorVision::Type g_simulated = ColorVision::Type::None;
+
 ColorVision::Type savedType()
 {
     return ColorVision::Type(qBound(0, Settings::colorVisionType.value(), 3));
@@ -67,6 +70,37 @@ void MainWindow::createColorVisionMenu(QMenu *view)
         m_strengthActions << action;
     }
     menu->addSeparator();
+    m_patternsAction = command(menu, "colorPatterns", tr("Show &Patterns for Colors"), {});
+    m_patternsAction->setCheckable(true);
+    m_patternsAction->setToolTip(tr("Each family of colors gets a texture of its own, so that it can be told "
+                                    "apart without its color."));
+    connect(m_patternsAction, &QAction::triggered, this, [this](bool on) {
+        Settings::colorVisionPatterns.set(on);
+        applyColorVision();
+        notify(on ? tr("Patterns for colors") : tr("No patterns"), 1500);
+    });
+    QMenu *simulate = menu->addMenu(tr("S&imulate Color Blindness"));
+    simulate->setToolTip(tr("Shows the picture as a viewer with the deficiency sees it. With correction on, the "
+                            "corrected picture is shown that way. Not saved."));
+    auto *simulations = new QActionGroup(this);
+    const std::pair<ColorVision::Type, QString> kinds[] = {{ColorVision::Type::None, tr("Off")},
+                                                          {ColorVision::Type::Protan, tr("Red-weak (protan)")},
+                                                          {ColorVision::Type::Deutan, tr("Green-weak (deutan)")},
+                                                          {ColorVision::Type::Tritan, tr("Blue-weak (tritan)")}};
+    for (const auto &[kind, text] : kinds) {
+        QAction *action = simulate->addAction(text);
+        action->setObjectName(QStringLiteral("simulate%1").arg(int(kind)));
+        action->setCheckable(true);
+        simulations->addAction(action);
+        connect(action, &QAction::triggered, this, [this, kind] {
+            g_simulated = kind;
+            applyColorVision();
+            if (kind != ColorVision::Type::None)
+                notify(tr("Simulating color blindness; not what the file looks like"), 3000);
+        });
+        m_simulateActions << action;
+    }
+    menu->addSeparator();
     m_highlightUnderPointer = command(menu, "highlightHue", tr("&Highlight Color Under Pointer"), {K(Qt::Key_G)});
     m_highlightUnderPointer->setCheckable(true);
     connect(m_highlightUnderPointer, &QAction::triggered, this, [this](bool on) {
@@ -107,6 +141,9 @@ ColorVision::Display MainWindow::colorVisionDisplay()
 {
     ColorVision::Display display = ColorVision::display(); // keeps the highlight
     const ColorVision::Type type = savedType();
+    display.patterns = Settings::colorVisionPatterns.value();
+    display.seenAs = g_simulated != ColorVision::Type::None ? ColorVision::simulation(g_simulated, 1.0)
+                                                            : ColorVision::Matrix();
     display.correction = Settings::colorVisionOn.value() && type != ColorVision::Type::None
                              ? ColorVision::correction(type, qBound(0.0, Settings::colorVisionAmount.value(), 1.0))
                              : ColorVision::Matrix();
@@ -120,8 +157,10 @@ void MainWindow::applyColorVision()
     const bool changed = ColorVision::displayVersion() != before;
     for (MainWindow *window : all()) {
         window->syncColorVisionActions();
-        if (changed)
+        if (changed) {
             window->m_pipeline.refreshDisplay();
+            window->m_thumbTimer.start(); // pictures in the File List, if they follow the correction
+        }
     }
 }
 
@@ -134,6 +173,9 @@ void MainWindow::syncColorVisionActions()
     const int percent = qRound(Settings::colorVisionAmount.value() * 100);
     for (QAction *action : std::as_const(m_strengthActions))
         action->setChecked(!display.correction.isIdentity() && action->data().toInt() == percent);
+    m_patternsAction->setChecked(display.patterns);
+    for (int i = 0; i < m_simulateActions.size(); ++i)
+        m_simulateActions.at(i)->setChecked(int(g_simulated) == i);
     m_highlightUnderPointer->setChecked(display.highlight != ColorVision::Hue::None);
     for (int i = 0; i < m_highlightActions.size(); ++i)
         m_highlightActions.at(i)->setChecked(int(display.highlight) == i);
