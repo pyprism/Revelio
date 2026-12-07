@@ -433,16 +433,32 @@ void MainWindow::updateChrome()
     QStringList facts;
     if (image && !m_shownPath.isEmpty()) {
         const QFileInfo info(m_shownPath);
-        facts << info.fileName();
+        if (Settings::infoName.value())
+            facts << info.fileName();
         const QSize size = m_view->imageSize();
-        if (size.isValid())
+        if (size.isValid() && Settings::infoDimensions.value())
             facts << QStringLiteral("%1 × %2").arg(size.width()).arg(size.height());
-        if (info.size() > 0)
-            facts << QLocale().formattedDataSize(info.size(), 1, QLocale::DataSizeTraditionalFormat);
+        // The size is read once per file, on a thread of its own, not at every update.
+        if (m_sizePath != m_shownPath) {
+            m_sizePath = m_shownPath;
+            m_shownFileSize = 0;
+            const QString path = m_shownPath;
+            QThreadPool::globalInstance()->start([this, path] {
+                const qint64 size = QFileInfo(path).size();
+                QMetaObject::invokeMethod(this, [this, path, size] {
+                    if (path != m_sizePath)
+                        return;
+                    m_shownFileSize = size;
+                    updateChrome();
+                }, Qt::QueuedConnection);
+            });
+        }
+        if (Settings::infoFileSize.value() && m_shownFileSize > 0)
+            facts << QLocale().formattedDataSize(m_shownFileSize, 1, QLocale::DataSizeTraditionalFormat);
     }
     m_fileInfo->setText(facts.join(QStringLiteral("  ·  ")));
 
-    m_pixelReadout->setVisible(image && m_pixelColor.isValid());
+    m_pixelReadout->setVisible(image && m_pixelColor.isValid() && Settings::infoPixel.value());
 }
 
 namespace {
@@ -485,7 +501,7 @@ void MainWindow::showPixel(const QPoint &at, const QColor &color, const QString 
                          .arg(at.x()).arg(at.y())
                          .arg(colorText(color, 0), colorText(color, 1), colorText(color, 2), name));
     m_swatch->setColor(color); // painted, not styled: this runs on every mouse move
-    m_pixelReadout->setVisible(m_view->hasImage());
+    m_pixelReadout->setVisible(m_view->hasImage() && Settings::infoPixel.value());
 }
 
 void MainWindow::copyPixel(int format)
