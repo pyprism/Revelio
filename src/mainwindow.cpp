@@ -179,6 +179,13 @@ MainWindow::MainWindow(QWidget *parent)
     connect(&m_openFromOutsideTimer, &QTimer::timeout, this, [this] {
         CommandLine::Request request;
         request.paths = std::exchange(m_openedFromOutside, {});
+        if (Settings::newWindowPerOpen.value()) { // each Finder open gets a window of its own
+            auto *window = new MainWindow;
+            window->setAttribute(Qt::WA_DeleteOnClose);
+            window->show();
+            window->openRequest(request);
+            return;
+        }
         openRequest(request);
     });
     qApp->installEventFilter(this); // macOS "Open With"
@@ -708,6 +715,16 @@ void MainWindow::applySettings()
     }
     action("colorManagement")->setChecked(managed);
     applyMemoryMode();
+    m_thumbTimer.start(); // pictures made under another correction are made again
+    if (Settings::thumbnails.value() != m_thumbnailsOn) {
+        // Pictures in the File List turned on or off: drop what was made and rebuild the rows.
+        m_thumbnailsOn = Settings::thumbnails.value();
+        m_thumbs.clear();
+        m_listed.clear();
+        refreshFileList();
+    }
+    m_status->setText(statusText()); // what the info line says may have changed
+    updateChrome();
     applyColorVision();
     Overlay::setAnimated(!m_powerSaving);
     if (!m_inSlideshow)
@@ -966,6 +983,7 @@ void MainWindow::showCurrent()
     if (path != m_shownPath && !m_shownPath.isEmpty())
         m_previousPath = m_shownPath;
     m_shownPath = path;
+    m_sizePath.clear(); // the size is read again for each showing
     m_informationSource.reset();
     watchShownFile();
     // Free the previous image first, unless its view settings are to be kept, or it is to
@@ -1058,14 +1076,17 @@ void MainWindow::updateViewStatus()
 QString MainWindow::statusText() const
 {
     QStringList parts;
-    if (!m_playlist.isEmpty())
+    if (!m_playlist.isEmpty() && Settings::infoPosition.value())
         parts << tr("%1 of %2").arg(m_playlist.index() + 1).arg(m_playlist.count());
-    if (const ColorVision::Hue hue = ColorVision::display().highlight; hue != ColorVision::Hue::None)
+    const bool details = Settings::infoDetails.value();
+    if (const ColorVision::Hue hue = ColorVision::display().highlight; details && hue != ColorVision::Hue::None)
         parts << tr("only %1").arg(ColorVision::hueName(hue));
+    if (details && !ColorVision::display().seenAs.isIdentity())
+        parts << tr("simulating color blindness");
     if (m_view->hasImage()) {
-        if (m_view->pageCount() > 1)
+        if (details && m_view->pageCount() > 1)
             parts << tr("page %1/%2").arg(m_view->page() + 1).arg(m_view->pageCount());
-        if (m_view->isAnimated()) {
+        if (details && m_view->isAnimated()) {
             QString frames = m_view->frameCount() > 0
                                  ? tr("frame %1/%2").arg(m_view->frameIndex() + 1).arg(m_view->frameCount())
                                  : tr("frame %1").arg(m_view->frameIndex() + 1);
@@ -1073,16 +1094,17 @@ QString MainWindow::statusText() const
                 frames += tr(" (%1 s)").arg(m_view->animationDuration() / 1000.0, 0, 'f', 1);
             parts << frames;
         }
-        parts << QStringLiteral("%1%").arg(qRound(m_view->zoom() * 100));
-        if (m_view->tilt() != 0.0)
+        if (Settings::infoZoom.value())
+            parts << QStringLiteral("%1%").arg(qRound(m_view->zoom() * 100));
+        if (details && m_view->tilt() != 0.0)
             parts << tr("tilt %1°").arg(m_view->tilt(), 0, 'f', 1);
         const QRect selection = m_view->selection();
-        if (!selection.isEmpty())
+        if (details && !selection.isEmpty())
             parts << tr("selection %1×%2").arg(selection.width()).arg(selection.height());
     }
-    if (!m_imageFilter.isEmpty())
+    if (details && !m_imageFilter.isEmpty())
         parts << tr("filter: %1").arg(m_imageFilter.describe());
-    if (!m_playlist.filter().isEmpty())
+    if (details && !m_playlist.filter().isEmpty())
         parts << tr("name: %1").arg(m_playlist.filter());
     return parts.join(QStringLiteral("   "));
 }
@@ -1224,6 +1246,14 @@ bool MainWindow::canActOnShownImage() const
     return m_view->hasImage() && m_view->path() == m_shownPath;
 }
 
+// False while the old image is still on screen during a fade, after the title and the
+// current file have moved on: a file operation would then hit a file not yet seen. A file
+// that failed to decode has no image and is still allowed.
+bool MainWindow::shownFileIsOnScreen() const
+{
+    return !m_view->hasImage() || m_view->path() == m_shownPath;
+}
+
 // The file left this folder: drop it from the list, wherever it now is in it.
 void MainWindow::forgetFile(const QString &path)
 {
@@ -1251,6 +1281,8 @@ void MainWindow::runFileOperation(std::function<QString()> work,
 
 void MainWindow::renameFile()
 {
+    if (!shownFileIsOnScreen())
+        return;
     const QString path = m_shownPath;
     if (path.isEmpty() || m_fileBusy)
         return;
@@ -1289,6 +1321,8 @@ void MainWindow::renameFile()
 
 void MainWindow::copyOrMove(bool move)
 {
+    if (!shownFileIsOnScreen())
+        return;
     const QString path = m_shownPath;
     if (path.isEmpty() || m_fileBusy)
         return;
@@ -1339,6 +1373,8 @@ void MainWindow::copyOrMove(bool move)
 
 void MainWindow::removeFile(bool permanently)
 {
+    if (!shownFileIsOnScreen())
+        return;
     const QString path = m_shownPath;
     if (path.isEmpty() || m_fileBusy)
         return;
