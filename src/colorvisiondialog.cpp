@@ -92,6 +92,7 @@ ColorVisionDialog::ColorVisionDialog(const QImage &sample, const QString &toggle
     m_pages->addWidget(typePage());
     m_pages->addWidget(strengthPage());
     m_pages->addWidget(resultPage());
+    m_pages->addWidget(directPage()); // last, so that the others keep their places
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(m_pages);
 }
@@ -105,13 +106,20 @@ QWidget *ColorVisionDialog::introPage()
                                  "Choose the ones where the shapes are clearest; Revelio then adjusts "
                                  "the colors of every image to match. It takes about a minute.</p>"
                                  "<p>Sit as you usually do, at your usual brightness. This tunes Revelio "
-                                 "to your eyes on this screen; it is not a medical test.</p>")));
+                                 "to your eyes on this screen; it is not a medical test.</p>"
+                                 "<p>The colors you see depend on the screen. Before you start, turn off "
+                                 "anything that tints it (a night light, a blue-light filter, automatic "
+                                 "color or True Tone), and use your normal brightness.</p>")));
     layout->addStretch();
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     QPushButton *start = buttons->addButton(tr("Start"), QDialogButtonBox::AcceptRole);
     start->setObjectName(QStringLiteral("start"));
     start->setDefault(true);
     connect(start, &QPushButton::clicked, this, [this] { m_pages->setCurrentIndex(1); });
+    // For someone who knows the result of a test they had.
+    QPushButton *direct = buttons->addButton(tr("I Know My Type…"), QDialogButtonBox::ActionRole);
+    direct->setObjectName(QStringLiteral("direct"));
+    connect(direct, &QPushButton::clicked, this, [this] { m_pages->setCurrentIndex(4); });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     layout->addWidget(buttons);
     return page;
@@ -141,6 +149,34 @@ QWidget *ColorVisionDialog::typePage()
     connect(same, &QPushButton::clicked, this, [this] { chooseType(Type::None); });
     auto *row = new QHBoxLayout;
     row->addWidget(same);
+    row->addStretch();
+    layout->addLayout(row);
+    return page;
+}
+
+QWidget *ColorVisionDialog::directPage()
+{
+    auto *page = new QWidget;
+    auto *layout = new QVBoxLayout(page);
+    layout->addWidget(wrapped(tr("<h3>Choose your type</h3><p>If a test or an eye doctor told you which "
+                                 "kind of color vision you have, choose it here. You set the strength "
+                                 "on the next page.</p>")));
+    const Type kinds[] = {Type::Protan, Type::Deutan, Type::Tritan, Type::None};
+    for (const Type kind : kinds) {
+        auto *button = new QPushButton(kind == Type::None ? tr("No correction") : typeName(kind));
+        button->setObjectName(QStringLiteral("direct%1").arg(int(kind)));
+        connect(button, &QPushButton::clicked, this, [this, kind] {
+            m_type = kind;
+            m_amount = kind == Type::None ? 0.0 : 0.75;
+            showResult();
+        });
+        layout->addWidget(button);
+    }
+    layout->addStretch();
+    auto *back = new QPushButton(tr("Back"));
+    connect(back, &QPushButton::clicked, this, [this] { m_pages->setCurrentIndex(0); });
+    auto *row = new QHBoxLayout;
+    row->addWidget(back);
     row->addStretch();
     layout->addLayout(row);
     return page;
