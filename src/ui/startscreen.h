@@ -28,6 +28,7 @@ protected:
     void showEvent(QShowEvent *event) override;
 
 private:
+    quint64 m_generation = 0; // the latest check of the recent files
     Lookup m_lookup;
     std::function<void(const QString &)> m_openPath;
     QList<QPushButton *> m_buttons;
