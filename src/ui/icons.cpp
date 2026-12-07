@@ -32,6 +32,8 @@ QPixmap paint(const QString &name, const QColor &color, int size)
 
 QIcon get(const QString &name, const QColor &color)
 {
+    if (name.isEmpty())
+        return {}; // a button whose icon is set later has none yet
     static QHash<QString, QIcon> cache;
     const QString key = name + QLatin1Char('/') + color.name(QColor::HexArgb);
     auto found = cache.constFind(key);
