@@ -211,6 +211,100 @@ private slots:
         QCOMPARE(qAlpha(a.pixel(0, 0)), 0); // outside the disc
     }
 
+    void everyDisplayFieldBumpsTheVersion()
+    {
+        ColorVision::Display none;
+        setDisplay(none);
+        for (int field = 0; field < 3; ++field) {
+            ColorVision::Display shown;
+            if (field == 0)
+                shown.patterns = true;
+            else if (field == 1)
+                shown.seenAs = simulation(Type::Deutan, 1.0);
+            else
+                shown.highlight = Hue::Red;
+            QVERIFY(!shown.isNone());
+            const quint64 before = displayVersion();
+            setDisplay(shown);
+            QVERIFY2(displayVersion() != before, qPrintable(QString::number(field)));
+            setDisplay(none);
+        }
+    }
+
+    void simulationShowsWhatAViewerSees()
+    {
+        QImage image(2, 1, QImage::Format_RGB32);
+        image.setPixel(0, 0, qRgb(200, 60, 40));
+        image.setPixel(1, 0, qRgb(60, 140, 40));
+        ColorVision::Display seen;
+        seen.seenAs = simulation(Type::Protan, 1.0);
+        const QImage out = forDisplay(image, seen);
+        QVERIFY(!out.isNull());
+        // Red and green are much closer for a protan than they are.
+        QVERIFY(deltaE(QColor(out.pixel(0, 0)), QColor(out.pixel(1, 0))) * 2
+                < deltaE(QColor(image.pixel(0, 0)), QColor(image.pixel(1, 0))));
+        // Corrected first, then seen: the picture of the correction as that viewer gets it.
+        ColorVision::Display both = seen;
+        both.correction = correction(Type::Protan, 1.0);
+        const QImage checked = forDisplay(image, both);
+        QVERIFY(deltaE(QColor(checked.pixel(0, 0)), QColor(checked.pixel(1, 0)))
+                > deltaE(QColor(out.pixel(0, 0)), QColor(out.pixel(1, 0))));
+    }
+
+    void patternsMarkEachFamilyInItsOwnWay()
+    {
+        QImage image(24, 12, QImage::Format_RGB32);
+        for (int y = 0; y < 12; ++y) {
+            for (int x = 0; x < 24; ++x)
+                image.setPixel(x, y, x < 8 ? qRgb(200, 40, 40) : x < 16 ? qRgb(40, 60, 200) : qRgb(128, 128, 128));
+        }
+        ColorVision::Display shown;
+        shown.patterns = true;
+        const QImage out = forDisplay(image, shown);
+        QVERIFY(!out.isNull());
+        auto mask = [&](int from) {
+            QString bits;
+            for (int y = 0; y < 12; ++y) {
+                for (int x = from; x < from + 8; ++x)
+                    bits += out.pixel(x, y) != image.pixel(x, y) ? '1' : '0';
+            }
+            return bits;
+        };
+        QVERIFY(mask(0).contains('1'));
+        QVERIFY(mask(8).contains('1'));
+        QVERIFY(mask(0) != mask(8)); // red and blue are marked differently
+        QVERIFY(!mask(16).contains('1')); // grays are left alone
+        // The marks darken, and nothing else changes.
+        for (int y = 0; y < 12; ++y) {
+            for (int x = 0; x < 8; ++x)
+                QVERIFY(qRed(out.pixel(x, y)) <= qRed(image.pixel(x, y)));
+        }
+    }
+
+    void everyFamilyHasATextureOfItsOwn()
+    {
+        // One color for each family, away from the borders between them.
+        const QColor colors[] = {QColor(210, 50, 40), QColor(230, 140, 40), QColor(230, 210, 50), QColor(140, 200, 50),
+                                 QColor(40, 160, 70), QColor(40, 190, 200), QColor(50, 80, 210), QColor(150, 60, 190)};
+        QSet<QString> seen;
+        for (int family = 0; family < kHueCount; ++family) {
+            QCOMPARE(int(hueOf(colors[family])), family);
+            QImage image(12, 12, QImage::Format_RGB32);
+            image.fill(colors[family].rgb());
+            ColorVision::Display shown;
+            shown.patterns = true;
+            const QImage out = forDisplay(image, shown);
+            QString bits;
+            for (int y = 0; y < 12; ++y) {
+                for (int x = 0; x < 12; ++x)
+                    bits += out.pixel(x, y) != image.pixel(x, y) ? '1' : '0';
+            }
+            QVERIFY2(bits.contains('1'), qPrintable(QString::number(family)));
+            QVERIFY2(!seen.contains(bits), qPrintable(QString("family %1 repeats another").arg(family)));
+            seen.insert(bits);
+        }
+    }
+
     void displayCost()
     {
         QImage image(2560, 1600, QImage::Format_RGB32);
