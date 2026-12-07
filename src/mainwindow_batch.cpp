@@ -432,7 +432,7 @@ void MainWindow::contactSheetOfSelection()
 
 void MainWindow::copyFileToClipboard()
 {
-    if (!shownFileIsOnScreen())
+    if (!canActOnShownFile())
         return;
     const QString path = m_shownPath;
     if (path.isEmpty())
