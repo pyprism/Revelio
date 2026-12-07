@@ -18,7 +18,7 @@ endforeach()
 
 # The real program, for the command-line tests.
 qt_add_executable(tst_cli tst_cli.cpp)
-target_link_libraries(tst_cli PRIVATE Qt6::Test Qt6::Gui)
+target_link_libraries(tst_cli PRIVATE Qt6::Test Qt6::Gui Qt6::Network)
 target_compile_definitions(tst_cli PRIVATE REVELIO_EXE="$<TARGET_FILE:revelio>")
 add_dependencies(tst_cli revelio)
 if(WIN32)
