@@ -18,13 +18,12 @@ jobs:
   windows:
     name: ${{ matrix.name }}
     runs-on: windows-2022
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: symbols, flags: "/Zi" }
-          - { name: address-sanitizer, flags: "/fsanitize=address /Zi" }
+          - { name: symbols, flags: "-Zi" }
+          - { name: address-sanitizer, flags: "-fsanitize=address -Zi" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,10 +38,12 @@ jobs:
           cache: true
 
       - name: Build
+        env:
+          CXXFLAGS: ${{ matrix.flags }}
+          CFLAGS: ${{ matrix.flags }}
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DREVELIO_SYSTEM_EXIV2=OFF \
-            -DCMAKE_CXX_FLAGS="${{ matrix.flags }}" -DCMAKE_EXE_LINKER_FLAGS="/DEBUG"
-          cmake --build build --config RelWithDebInfo --parallel
+          cmake -S . -B build -DREVELIO_SYSTEM_EXIV2=OFF -DCMAKE_TRY_COMPILE_CONFIGURATION=RelWithDebInfo
+          cmake --build build --config RelWithDebInfo --parallel --target tst_mainwindow tst_ui
 
       - name: Tests that crash in the release
         env:
