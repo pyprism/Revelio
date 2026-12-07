@@ -39,6 +39,7 @@ class QAction;
 class QDockWidget;
 class QJsonObject;
 class QLabel;
+class QListWidgetItem;
 class QNetworkAccessManager;
 class QNetworkReply;
 class QTabBar;
@@ -69,6 +70,9 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 public:
     explicit MainWindow(QWidget *parent = nullptr);
+
+    // What the File List thumbnails may take, in KiB; follows the image cache setting.
+    int thumbnailCacheLimitKiB() const { return m_thumbs.maxCost(); }
 
     // The window that files from outside (another instance, "Open With")
     // belong to: the last one used that is still visible.
@@ -181,6 +185,7 @@ private:
     void activateProperty(QTreeWidgetItem *item);
     // File List thumbnails, made for the rows in sight.
     void requestThumbnails();
+    void requestThumbnail(QListWidgetItem *item, int row);
     // The pixel under the pointer: shown in the info line, copied in the format asked
     // (-1: C, the next format when pressed again soon at the same pixel).
     void showPixel(const QPoint &at, const QColor &color, const QString &name);
@@ -257,6 +262,7 @@ private:
     // under way, so that what the user chose cannot change underneath.
     std::function<void()> holdStill();
     bool canActOnShownImage() const;
+    bool shownFileIsOnScreen() const;
     // Runs a file operation off the interface thread. Only one at a time.
     void runFileOperation(std::function<QString()> work, std::function<void(const QString &)> done);
     void forgetFile(const QString &path);
@@ -303,6 +309,7 @@ private:
     bool m_fitForThisRun = false; // until a fit mode is chosen by hand
     // A slideshow asked for before the images are known; it starts once they are.
     std::optional<std::chrono::milliseconds> m_slideshowWhenReady;
+    std::optional<std::chrono::milliseconds> m_slideshowAfterDownload; // --slideshow with a web address
     void startSlideshowWhenReady();
     // Finder sends one "open" event per file; those arriving together open together.
     QStringList m_openedFromOutside;
@@ -363,7 +370,17 @@ private:
     // File List thumbnails: made on a thread of their own, the recent ones kept.
     QThreadPool m_thumbPool;
     // Cost in KiB: 64 MiB holds about 450 thumbnails of 192 x 192.
-    QCache<QString, QPixmap> m_thumbs{64 * 1024};
+    struct Thumbnail
+    {
+        QPixmap pixmap; // null: the file gave no picture
+        qint64 modified;
+        qint64 size;
+        quint64 look; // the color correction it was made under; 0: none
+    };
+    QCache<QString, Thumbnail> m_thumbs{64 * 1024};
+    bool m_thumbnailsOn = true;
+    QString m_sizePath;          // the file whose size is in m_shownFileSize
+    qint64 m_shownFileSize = 0;
     QSet<QString> m_thumbsPending;
     QTimer m_thumbTimer;
     void setFileListGrid(bool grid);
@@ -372,4 +389,6 @@ private:
     QAction *m_highlightUnderPointer = nullptr;
     QList<QAction *> m_strengthActions;
     QList<QAction *> m_highlightActions;
+    QList<QAction *> m_simulateActions; // none, protan, deutan, tritan
+    QAction *m_patternsAction = nullptr;
 };
