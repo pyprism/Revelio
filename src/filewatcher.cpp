@@ -7,15 +7,23 @@
 
 FileWatcher::FileWatcher(QObject *parent)
     : QObject(parent)
-    , m_watcher(new QFileSystemWatcher)
 {
-    m_watcher->moveToThread(&m_thread);
+    m_thread.setObjectName(QStringLiteral("FileWatcher"));
+    m_thread.start(QThread::LowPriority);
+    // The watcher is made on its own thread, not made here and moved: on Windows it
+    // installs a native event filter in the event loop of the thread that makes it, and
+    // removes it from the loop of the thread that deletes it. Made here and deleted
+    // there, it left this thread's loop calling a deleted filter.
+    QObject context;
+    context.moveToThread(&m_thread);
+    QMetaObject::invokeMethod(&context, [this, &context, home = thread()] {
+        m_watcher = new QFileSystemWatcher;
+        context.moveToThread(home); // back, so that it is deleted where it lives
+    }, Qt::BlockingQueuedConnection);
     connect(&m_thread, &QThread::finished, m_watcher, &QObject::deleteLater);
     // Emitted on the watcher's thread, received on this one.
     connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, &FileWatcher::folderChanged);
     connect(m_watcher, &QFileSystemWatcher::fileChanged, this, &FileWatcher::fileChanged);
-    m_thread.setObjectName(QStringLiteral("FileWatcher"));
-    m_thread.start(QThread::LowPriority);
 }
 
 FileWatcher::~FileWatcher()

@@ -6,6 +6,7 @@
 #include "extraformats.h"
 #include "fileops.h"
 #include "imageview.h"
+#include "filewatcher.h"
 #include "mainwindow.h"
 #include "metadata.h"
 #include "tools.h"
@@ -923,6 +924,23 @@ private slots:
             delete window;
         }
         QTest::qWait(200); // whatever was still running has finished
+    }
+
+    void i68_aFileWatcherGoneLeavesTheEventLoopAlone()
+    {
+        // On Windows the system watcher puts a native event filter in the event loop of the
+        // thread that makes it and takes it out of the loop of the thread that deletes it.
+        // Made on this thread and deleted on its own, it left this loop calling a deleted
+        // filter at the next system message: every window test crashed there.
+        QTemporaryDir dir;
+        for (int i = 0; i < 5; ++i) {
+            auto *watcher = new FileWatcher;
+            QSignalSpy watched(watcher, &FileWatcher::foldersWatched);
+            watcher->setFolders({dir.path()});
+            QTRY_COMPARE(watched.count(), 1);
+            delete watcher;
+            QTest::qWait(50); // this loop's messages pass its native event filters
+        }
     }
 
     void i65_changedFileGetsANewThumbnailAndBrokenOnesAreNotRetried()

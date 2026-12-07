@@ -35,5 +35,5 @@ signals:
 
 private:
     QThread m_thread;
-    QFileSystemWatcher *m_watcher; // lives in m_thread
+    QFileSystemWatcher *m_watcher = nullptr; // made in m_thread, and lives there
 };
