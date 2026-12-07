@@ -31,6 +31,7 @@
 #include <QListView>
 #include <QListWidget>
 #include <QLocale>
+#include <QPointer>
 #include <QMenu>
 #include <QMenuBar>
 #include <QStatusBar>
@@ -443,13 +444,17 @@ void MainWindow::updateChrome()
             m_sizePath = m_shownPath;
             m_shownFileSize = 0;
             const QString path = m_shownPath;
-            QThreadPool::globalInstance()->start([this, path] {
+            // The window may be gone when the thread is done: it is reached only through a guard.
+            const QPointer<MainWindow> self(this);
+            QThreadPool::globalInstance()->start([self, path] {
                 const qint64 size = QFileInfo(path).size();
-                QMetaObject::invokeMethod(this, [this, path, size] {
-                    if (path != m_sizePath)
+                if (!self)
+                    return;
+                QMetaObject::invokeMethod(self.data(), [self, path, size] {
+                    if (!self || path != self->m_sizePath)
                         return;
-                    m_shownFileSize = size;
-                    updateChrome();
+                    self->m_shownFileSize = size;
+                    self->updateChrome();
                 }, Qt::QueuedConnection);
             });
         }
