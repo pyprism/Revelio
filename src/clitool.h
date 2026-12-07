@@ -16,6 +16,10 @@ bool isInstalled();
 // Makes the link; on macOS it asks for an administrator's password when needed.
 // Returns an error message, or an empty string.
 QString install();
+// The same for any two paths, without asking for a password. A link that leads somewhere
+// other than a copy of Revelio is not replaced; the message says where it leads. If the
+// link could not be made at all, *notCreated is set.
+QString install(const QString &from, const QString &to, bool *notCreated = nullptr);
 bool linkFolderIsOnPath();
 
 } // namespace CommandLineTool
