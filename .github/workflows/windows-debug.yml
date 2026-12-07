@@ -1,11 +1,16 @@
-# Finds a crash that only shows on Windows: the tests that crash in the release, built
-# with debug symbols and run under the Windows debugger, which stops at the faulting
-# instruction and prints the call stack. Run by hand from the Actions tab; nothing is
-# published.
+# Finds a crash that only shows on Windows: test suites built with debug symbols and run
+# under the Windows debugger, which stops at the faulting instruction and prints the
+# call stack with source lines. Run by hand from the Actions tab, naming the suites that
+# crash in the release; nothing is published. It fails if a suite crashes or a test fails.
 name: Windows debug
 
 on:
   workflow_dispatch:
+    inputs:
+      suites:
+        description: "Test suites to run, separated by spaces (mainwindow, ui, tabs, ...)"
+        default: "mainwindow ui"
+        required: true
 
 permissions:
   contents: read
@@ -31,32 +36,44 @@ jobs:
         shell: bash
         env:
           CXXFLAGS: "-Zi" # with a dash: Git Bash would turn /Zi into a path
+          SUITES: ${{ inputs.suites }}
         run: |
+          targets=()
+          for suite in $SUITES; do targets+=("tst_$suite"); done
           cmake -S . -B build -DREVELIO_SYSTEM_EXIV2=OFF
-          cmake --build build --config RelWithDebInfo --parallel --target tst_mainwindow tst_ui
+          cmake --build build --config RelWithDebInfo --parallel --target "${targets[@]}"
 
       - name: Run under the debugger
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
+          SUITES: ${{ inputs.suites }}
         run: |
           $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
           if (-not (Test-Path $cdb)) { Write-Error "cdb not found at $cdb"; exit 1 }
           $symbols = "$PWD\build\RelWithDebInfo;srv*$env:RUNNER_TEMP\sym*https://msdl.microsoft.com/download/symbols"
-          # The crash reads a native event filter that was freed without being removed.
-          # Every filter installed, removed or destroyed is logged with its thread and
-          # stack; at the access violation, the stack again; then quit.
+          # At an access violation or a failed security check (an abort, a corrupted
+          # stack): the thread, the registers and the stack; then quit.
+          $onCrash = '.echo >>> CRASH; .lastevent; ~.; r; kn 40; q'
           @(
-            'bm Qt6Core!*installNativeEventFilter* ".echo >>> INSTALL; ~.; r rdx; kn 16; gc"'
-            'bm Qt6Core!*removeNativeEventFilter* ".echo >>> REMOVE; ~.; r rdx; kn 10; gc"'
-            'bm Qt6Core!QAbstractNativeEventFilter::~QAbstractNativeEventFilter ".echo >>> FILTER DESTROYED; ~.; r rcx; kn 16; gc"'
-            'sxe -c ".echo >>> CRASH; ~.; r; kn 30; q" av'
+            "sxe -c `"$onCrash`" av"
+            "sxe -c `"$onCrash`" c0000409"
             'g'
           ) | Set-Content commands.txt
-          foreach ($suite in 'mainwindow', 'ui') {
+          $failed = $false
+          foreach ($suite in $env:SUITES -split '\s+' | Where-Object { $_ }) {
             Write-Output "::group::$suite"
-            & $cdb -lines -G -y $symbols -cf commands.txt "build\RelWithDebInfo\tst_$suite.exe" -o "$suite.log,txt" 2>&1 |
-              Select-String -NotMatch 'ModLoad|^\s*$|NatVis|Repository|Extensions Gallery|Nuget|Allow|Enable' | Select-Object -Last 300
-            Get-Content "$suite.log" -Tail 15 -ErrorAction SilentlyContinue
+            $output = & $cdb -lines -G -y $symbols -cf commands.txt "build\RelWithDebInfo\tst_$suite.exe" -o "$suite.log,txt" 2>&1 |
+              Select-String -NotMatch 'ModLoad|^\s*$|NatVis|Repository|Extensions Gallery|Nuget|Allow|Enable'
+            $output | Select-Object -Last 120
+            $log = Get-Content "$suite.log" -ErrorAction SilentlyContinue
+            $log | Select-String '^(FAIL!|Totals)'
             Write-Output "::endgroup::"
+            # A crash ends the run before its totals; a failed test shows in them.
+            $totals = $log | Select-String '^Totals: \d+ passed, (\d+) failed'
+            if ($output -match '>>> CRASH' -or -not $totals -or $totals.Matches[0].Groups[1].Value -ne '0') {
+              Write-Output "::error::tst_$suite crashed or failed"
+              $failed = $true
+            }
           }
+          if ($failed) { exit 1 }
