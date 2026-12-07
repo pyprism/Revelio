@@ -107,6 +107,22 @@ inline quint8 encode(float linear)
     return tables().toSrgb[std::lround(std::clamp(linear, 0.0f, 1.0f) * 4095.0f)];
 }
 
+// Whether the pixel at x, y carries the mark of a hue family: a texture of its own for each,
+// so that families can be told apart without seeing their colors.
+bool marked(int family, int x, int y)
+{
+    switch (family) {
+    case 0: return y % 6 == 0;                                   // red: horizontal lines
+    case 1: return x % 6 == 0;                                   // orange: vertical lines
+    case 2: return (x + y) % 6 == 0;                             // yellow: diagonal /
+    case 3: return ((x - y) % 6 + 6) % 6 == 0;                   // yellow-green: the other diagonal
+    case 4: return x % 6 < 2 && y % 6 < 2;                       // green: small squares
+    case 5: return x % 6 == 0 || y % 6 == 0;                     // cyan: grid
+    case 6: return (x % 6 == 0 && y % 3 != 0) || (y % 6 == 3 && x % 3 != 0); // blue: broken lines
+    default: return (x + y) % 3 == 0;                            // purple: fine diagonal
+    }
+}
+
 struct Lch
 {
     double l = 0, c = 0, h = 0; // h in degrees, 0 to 360
@@ -390,8 +406,12 @@ QImage forDisplay(const QImage &image, const Display &display)
     out.setDevicePixelRatio(source.devicePixelRatio());
 
     const Tables &t = tables();
-    const auto &m = display.correction.m;
-    const bool correct = !display.correction.isIdentity();
+    // Corrected first, then as a viewer with a deficiency would see it (a check of the correction).
+    const Matrix combined = multiply(display.seenAs, display.correction);
+    const auto &m = combined.m;
+    const bool correct = !combined.isIdentity();
+    const bool textured = display.patterns;
+    const auto *texture = textured ? hueTable().data() : nullptr;
     const qint8 keep = qint8(display.highlight);
     const auto *families = display.highlight != Hue::None ? hueTable().data() : nullptr;
     for (int y = 0; y < source.height(); ++y) {
@@ -417,6 +437,11 @@ QImage forDisplay(const QImage &image, const Display &display)
                                encode(m[6] * r + m[7] * g + m[8] * b), alpha);
             } else {
                 result = p;
+            }
+            if (texture) { // the family of the original color, so that correction cannot change it
+                const qint8 family = texture[((r8 >> 2) << 12) | ((g8 >> 2) << 6) | (b8 >> 2)];
+                if (family >= 0 && marked(family, x, y))
+                    result = qRgba(qRed(result) * 5 / 8, qGreen(result) * 5 / 8, qBlue(result) * 5 / 8, alpha);
             }
             line[x] = premultiplied && alpha < 255 ? qPremultiply(result) : result;
         }
