@@ -5,6 +5,9 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalSocket>
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
@@ -285,6 +288,69 @@ private slots:
                 QCOMPARE(process->exitCode(), 0);
             }
         }
+    }
+
+    // A newcomer is told that the first one has its files, so that none is lost.
+    void theFirstOneAnswersTheFilesItGathers()
+    {
+        QTemporaryDir home, runtime;
+        QProcessEnvironment env = environment(home.path());
+        env.insert("XDG_RUNTIME_DIR", runtime.path());
+        QFile image(home.filePath("a.png"));
+        QVERIFY(image.open(QIODevice::WriteOnly));
+        image.write(png());
+        image.close();
+        QProcess leader;
+        leader.setProcessEnvironment(env);
+        leader.start(REVELIO_EXE, {"--gather", image.fileName()});
+        QVERIFY(leader.waitForStarted(10000));
+        QString name = QStringLiteral("revelio-gather-%1").arg(qHash(home.path(), size_t(0)));
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+        name = runtime.filePath(name);
+#endif
+        QLocalSocket socket;
+        QTRY_VERIFY_WITH_TIMEOUT((socket.connectToServer(name), socket.waitForConnected(200)), 10000);
+        socket.write(QJsonDocument(QJsonArray{home.filePath("b.png")}).toJson(QJsonDocument::Compact) + '\n');
+        socket.flush();
+        QVERIFY(socket.waitForReadyRead(3000));
+        QCOMPARE(socket.read(1), QByteArray("1"));
+        leader.kill();
+        leader.waitForFinished(5000);
+    }
+
+    void theFirstOneStillTakesFilesThatComeLater()
+    {
+        // The first one shows its window at once and goes on listening for a while, so a
+        // process started late (Explorer on a slow machine) still joins it.
+        QTemporaryDir home, runtime;
+        QProcessEnvironment env = environment(home.path());
+        env.insert("XDG_RUNTIME_DIR", runtime.path());
+        QFile image(home.filePath("a.png"));
+        QVERIFY(image.open(QIODevice::WriteOnly));
+        image.write(png());
+        image.close();
+        QProcess leader;
+        leader.setProcessEnvironment(env);
+        leader.start(REVELIO_EXE, {"--gather", image.fileName()});
+        QVERIFY(leader.waitForStarted(10000));
+        QString name = QStringLiteral("revelio-gather-%1").arg(qHash(home.path(), size_t(0)));
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
+        name = runtime.filePath(name);
+#endif
+        QLocalSocket first;
+        QTRY_VERIFY_WITH_TIMEOUT((first.connectToServer(name), first.waitForConnected(200)), 10000);
+        first.abort();
+        QTest::qWait(1000); // far beyond the old quiet period of 250 ms
+        QLocalSocket late;
+        late.connectToServer(name);
+        QVERIFY(late.waitForConnected(2000));
+        late.write(QJsonDocument(QJsonArray{home.filePath("b.png")}).toJson(QJsonDocument::Compact) + '\n');
+        late.flush();
+        QVERIFY(late.waitForReadyRead(3000));
+        QCOMPARE(late.read(1), QByteArray("1"));
+        QCOMPARE(leader.state(), QProcess::Running);
+        leader.kill();
+        leader.waitForFinished(5000);
     }
 
     void singleInstanceListensInThePrivateRuntimeFolder()
