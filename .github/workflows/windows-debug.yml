@@ -58,8 +58,15 @@ jobs:
           failed=0
           for suite in mainwindow ui; do
             echo "::group::$suite"
-            "build/RelWithDebInfo/tst_$suite.exe" -v1 > "$suite.log" 2>&1 || failed=1
-            grep -v "message location" "$suite.log" | tail -n 150
+            # As ctest runs it: the results go to a file, not to a console it may not have.
+            # The sanitizer writes its report to files of its own.
+            code=0
+            ASAN_OPTIONS="log_path=asan-$suite" "build/RelWithDebInfo/tst_$suite.exe" -v1 -o "$suite.log,txt" > "$suite.err" 2>&1 || code=$?
+            echo "exit code: $code"
+            [[ $code == 0 ]] || failed=1
+            tail -n 40 "$suite.log" || true
+            cat "$suite.err" || true
+            cat "asan-$suite".* 2>/dev/null | head -n 150 || true
             echo "::endgroup::"
           done
           exit $failed
