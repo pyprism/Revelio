@@ -60,7 +60,7 @@ inline const Setting<int> border{"view/border", 0};
 
 // Viewing
 inline const Setting<bool> scrollPans{"view/scrollPans", false};
-inline const Setting<bool> scrollBars{"view/scrollBars", false};
+inline const Setting<bool> scrollBars{"view/scrollBars", true};
 inline const Setting<bool> fade{"view/fade", true};
 inline const Setting<bool> animatedZoom{"view/animatedZoom", false};
 inline const Setting<bool> rememberZoom{"view/rememberZoom", false};
@@ -74,6 +74,8 @@ inline const Setting<int> animationLoop{"animation/loop", 0};
 inline const Setting<int> colorVisionType{"colorVision/type", 0};
 inline const Setting<double> colorVisionAmount{"colorVision/amount", 0.75};
 inline const Setting<bool> colorVisionOn{"colorVision/on", false};
+inline const Setting<bool> colorVisionPatterns{"colorVision/patterns", false}; // a texture for each family of hues
+inline const Setting<bool> colorVisionThumbnails{"colorVision/thumbnails", false}; // File List pictures too
 
 // Slideshow
 inline const Setting<int> slideshowInterval{"slideshow/interval", 5}; // seconds
@@ -112,7 +114,16 @@ inline const Setting<bool> powerSaving{"memory/power", false};
 
 // Window and session
 inline const Setting<bool> infoLine{"ui/infoLine", true};
+// What the info line says; each part can be left out.
+inline const Setting<bool> infoName{"ui/infoName", true};
+inline const Setting<bool> infoDimensions{"ui/infoDimensions", true};
+inline const Setting<bool> infoFileSize{"ui/infoFileSize", true};
+inline const Setting<bool> infoPixel{"ui/infoPixel", true};
+inline const Setting<bool> infoPosition{"ui/infoPosition", true};
+inline const Setting<bool> infoZoom{"ui/infoZoom", true};
+inline const Setting<bool> infoDetails{"ui/infoDetails", true}; // page, frame, tilt, selection, filters
 inline const Setting<bool> pinControls{"ui/pinControls", false};
+inline const Setting<bool> thumbnails{"ui/thumbnails", true}; // File List pictures
 inline const Setting<bool> fileListGrid{"ui/fileListGrid", false};
 inline const Setting<QStringList> recentCommands{"ui/recentCommands", {}};
 inline const Setting<int> preferencesPage{"ui/preferencesPage", 0};
@@ -122,5 +133,6 @@ inline const Setting<QString> lastImage{"session/last", {}};
 inline const Setting<bool> reopen{"session/reopen", false};
 inline const Setting<bool> restoreTabs{"session/restoreTabs", false};
 inline const Setting<bool> singleInstance{"session/singleInstance", false};
+inline const Setting<bool> newWindowPerOpen{"session/newWindowPerOpen", false};
 inline const Setting<QString> windows{"session/windows", {}}; // JSON
 } // namespace Settings
