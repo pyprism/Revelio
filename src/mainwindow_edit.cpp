@@ -187,13 +187,20 @@ void MainWindow::rotateFiles(int turns)
             }
             if (!turned->isEmpty()) {
                 const QStringList done = *turned;
-                pushUndo(tr("Rotate File"), [done, turns] {
+                const QPointer<MainWindow> self(this);
+                pushUndo(tr("Rotate File"), [self, done, turns] {
                     QString failure;
                     for (const QString &path : done) {
                         const QString problem = FileOps::rotate(path, -turns);
                         if (!problem.isEmpty() && failure.isEmpty())
                             failure = problem;
                     }
+                    QMetaObject::invokeMethod(qApp, [self, done] {
+                        if (!self)
+                            return;
+                        for (const QString &path : done)
+                            self->m_thumbs.remove(path);
+                    }, Qt::QueuedConnection);
                     return failure;
                 });
                 filesEdited(done);

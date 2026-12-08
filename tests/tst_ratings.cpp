@@ -905,15 +905,31 @@ private slots:
         window.open({path});
         QTRY_VERIFY(view(window)->hasImage());
         QCOMPARE(view(window)->imageSize(), QSize(64, 32));
+        trigger(window, "fileList");
+        QListWidget *list = nullptr;
+        for (auto *candidate : window.findChildren<QListWidget *>()) {
+            if (candidate->accessibleName() == QLatin1String("File list"))
+                list = candidate;
+        }
+        QVERIFY(list);
+        QTRY_COMPARE(list->count(), 1);
+        QTRY_VERIFY(list->item(0)->data(Qt::UserRole + 1).toBool());
+        auto topCenterOpaque = [&] {
+            const QImage icon = list->item(0)->icon().pixmap(96).toImage();
+            return !icon.isNull() && qAlpha(icon.pixel(icon.width() / 2, 2)) > 0;
+        };
+        QVERIFY(!topCenterOpaque());
         trigger(window, "rotateFileRight");
         QTRY_COMPARE(view(window)->imageSize(), QSize(32, 64));
         QCOMPARE(Xmp::Jpeg::orientation(contents(path)), 6);
         QVERIFY(Xmp::Jpeg::samePicture(before, contents(path)));
+        QTRY_VERIFY(topCenterOpaque());
         QAction *undo = window.findChild<QAction *>("undoFile");
         QTRY_VERIFY(undo->isEnabled());
         undo->trigger();
         QTRY_COMPARE(view(window)->imageSize(), QSize(64, 32));
         QCOMPARE(Xmp::Jpeg::orientation(contents(path)), 1);
+        QTRY_VERIFY(!topCenterOpaque());
 
         // Not a JPEG: nothing happens to the file.
         const QString png = dir.filePath(QStringLiteral("flat.png"));

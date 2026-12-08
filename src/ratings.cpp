@@ -241,7 +241,7 @@ QString write(const QString &path, int rating)
                 QByteArray after = before;
                 if (!old.isEmpty() || !packet->isEmpty()) {
                     after = Xmp::Jpeg::withPacket(before, *packet);
-                        if (after.isEmpty()) {
+                    if (after.isEmpty()) {
                         *error = tr("The file's metadata could not be changed safely (it is too large, "
                                     "or the file holds more pictures), so it was left as it is.");
                         return {};
@@ -289,7 +289,7 @@ QString write(const QString &path, int rating)
                     return {};
                 }
                 empty = rating == 0 && Xmp::isEmpty(*packet);
-                return *packet;
+                return empty ? QByteArray() : *packet;
             },
             false);
         if (!error.isEmpty())
