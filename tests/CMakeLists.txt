@@ -4,7 +4,7 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
 # Each suite also writes its log to a file; some CI shells lose the console output of a failed test.
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/testlogs)
 
-foreach(name core mainwindow features actions regressions extras robust bench tabs formats commandline screens ui colorvision)
+foreach(name core mainwindow features actions regressions extras robust bench tabs formats commandline screens ui colorvision ratings)
     qt_add_executable(tst_${name} tst_${name}.cpp)
     target_link_libraries(tst_${name} PRIVATE revelio_core Qt6::Test)
     target_compile_definitions(tst_${name} PRIVATE TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")

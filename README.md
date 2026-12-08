@@ -176,9 +176,10 @@ multi-page TIFF. The full list is under [More details](#more-details).
 **It keeps your photos private.** Revelio never connects to the internet on its own. Opening a web
 address or a photo's location on a map asks you first.
 
-**It organizes as well as it shows.** Rename, move, copy and trash files with undo; rename, convert
-and resize hundreds at once; find duplicates and similar shots; filter by name, date, size, camera
-or shape; keep favorites; browse several folders in tabs.
+**It organizes as well as it shows.** Rate photos with stars or reject them, in the standard XMP
+form that other photo programs read; rename, move, copy and trash files with undo; rename,
+convert and resize hundreds at once; find duplicates and similar shots; filter by name, date, size,
+camera, shape or rating; keep favorites; browse several folders in tabs.
 
 **It respects your keyboard.** Every command has a key you can change, and **Ctrl+K** (**⌘K** on a
 Mac) finds any command by name.
@@ -196,9 +197,37 @@ Mac) finds any command by name.
    color under the pointer, with its name.
 5. **Tidy up.** **F2** renames, **Delete** moves to the trash, and **Ctrl+Z** undoes either. Press
    **Ctrl+A** to select every file, then use **Tools › Selected Files** to rename, convert or resize them all.
+   **Ctrl+]** turns a JPEG file for good without losing quality, and **Shift** + drag picks a part of
+   a picture to copy (**Ctrl+C**) or save (**File › Save Selection As**).
 6. **Show it off.** **F5** starts a slideshow, **F11** goes full screen, and **Esc** brings you back.
 
 Lost? Press **?** to see every shortcut, or **Ctrl+K** to search for a command by name.
+
+## Sort out a shoot
+
+Go through the photos with **→** and give each one stars with **Ctrl+1** to **Ctrl+5**, or reject it
+with **Alt+Delete** (**⌥⌫** on a Mac). **Ctrl+0** clears the rating, and **Ctrl+Z** undoes it. The
+stars show in the info line, and when the File List has several photos selected, including the one
+on screen, the key rates them all.
+
+Then show only what you want with **Go › Filter and Search**: three stars or more, unrated, or
+everything but the rejects. **Tools › Move Rejected Files to Trash** clears out the rest in one go,
+and can be undone.
+
+The rating is kept as standard XMP, where other photo programs look for it:
+
+- **JPEG files** keep it inside the file, where Lightroom, Bridge, digiKam and Windows Explorer read
+  it. Only the metadata changes: the picture data stays byte for byte the same, and the file keeps
+  its modification date (and, on a Mac, its creation date and Finder tags), so sorting by date does
+  not move it.
+- **Every other file** (camera RAW, HEIC, PNG and the rest) keeps it in a small `.xmp` file beside
+  it, named the way Lightroom and Bridge expect (`IMG_0042.xmp`). A sidecar that darktable made
+  (`IMG_0042.CR2.xmp`) is read and kept up to date instead, and everything else a sidecar holds,
+  such as edits, stays as it was. The sidecar moves, copies, goes to the trash and comes back with
+  its photo.
+
+Revelio refuses to change a file it does not fully understand, a read-only file, or a phone photo
+whose extra pictures (depth maps, motion) could be disturbed, and says so.
 
 ## Shortcuts worth learning
 
@@ -218,7 +247,9 @@ On a Mac, use **⌘** wherever this table says **Ctrl**.
 | **Delete** | Move to trash | **T** | Flip back to the previous picture |
 | **Ctrl+Z** | Undo the last file change | **J** | Jump to a picture by number |
 | **Ctrl+F** | Filter by name | **Ctrl+T** | New tab |
-| **Ctrl+E** | Open in your chosen editor | **Ctrl+C** | Copy the picture |
+| **Ctrl+E** | Open in your chosen editor | **Ctrl+C** | Copy the picture, or the part selected |
+| **Ctrl+1** … **Ctrl+5** | Rate one to five stars | **Ctrl+0** | Clear the rating |
+| **Alt+Delete** | Reject | **Ctrl+]** / **Ctrl+[** | Turn a JPEG file, without losing quality |
 
 Change any of them in **Preferences › Keyboard** (**Ctrl+,**).
 
@@ -267,7 +298,11 @@ asking).
 **Color vision:** a correction tuned to red-weak, green-weak or blue-weak vision and its strength,
 color names in plain words, and a highlight that keeps one color family.
 
-**Files:** rename, copy, move, trash, print, save a copy with or without metadata; batch rename,
+**Rating:** one to five stars and rejects, in JPEG files as XMP and beside other files in `.xmp`
+sidecars; a filter by rating; rejected files to the trash in one step; undo.
+
+**Files:** rename, copy, move, trash, print, save a copy or a selected part with or without
+metadata; turn JPEG files by their orientation tag, without saving the picture again; batch rename,
 copy, move, trash, convert, resize and rotate, with progress and cancel; undo; resize for sharing,
 which removes all metadata including location; duplicate and similar-image finder that asks before
 removing anything.

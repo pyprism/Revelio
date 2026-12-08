@@ -5,6 +5,7 @@
 // screen, the command palette, the shortcut sheet and moving between panes.
 
 #include "mainwindow.h"
+#include "xmp.h"
 #include "settings.h"
 
 #include <QPainter>
@@ -223,19 +224,19 @@ void MainWindow::arrangeMenus()
     const QList<Menu> layout{
         {tr("&File"),
          {"open", "openFolder", "openUrl", "@recentMenu", "openInNewTab", "", "newWindow", "newTab", "",
-          "saveCopy", "print", "reload", "", "rename", "copyTo", "moveTo", "newFolder", "trash", "delete", "",
+          "saveCopy", "saveSelection", "print", "reload", "", "rename", "copyTo", "moveTo", "newFolder", "trash", "delete", "",
           "reveal", "openExternal", "externalEditor", "openMap", "", "closeImage", "closeTab", "closeWindow",
           "", "quit"}},
         {tr("&Edit"),
          {"undoFile", "", "copyImage", "copyFile", "copyPath", "copyName", "copyColor", "@colorMenu", "paste", "",
-          "selectAll", "invertSelection", "", "preferences", "importSettings", "exportSettings"}},
+          "selectAll", "invertSelection", "", "@ratingMenu", "", "preferences", "importSettings", "exportSettings"}},
         {tr("&View"),
          {"fit", "fitWidth", "fitHeight", "actualSize", "zoomIn", "zoomOut", "zoomTo", "integerZoom",
           "lockView", "@panMenu", "", "information", "histogram", "fileList", "fileListGrid", "", "fullScreen", "slideshow",
           "", "pinControls", "infoLine", "", "@colorVisionMenu"}},
         {tr("&Image"),
          {"rotateRight", "rotateLeft", "rotateHalf", "tilt", "flipH", "flipV", "resetTransform",
-          "showOriginal", "", "loupe", "clipping", "@guidesMenu", "clearSelection", "colorManagement", "",
+          "showOriginal", "", "rotateFileRight", "rotateFileLeft", "", "loupe", "clipping", "@guidesMenu", "clearSelection", "colorManagement", "",
           "@animationMenu"}},
         {tr("&Go"),
          {"previous", "next", "first", "last", "random", "jump", "parent", "", "nextTab", "previousTab", "",
@@ -243,7 +244,7 @@ void MainWindow::arrangeMenus()
           "advancedFilter", "clearFilters"}},
         {tr("&Tools"),
          {"compare", "compareEdited", "overlay", "toggleLast", "", "duplicates", "similar", "", "@batchMenu",
-          "shareResized", "exportList", "", "formats"}},
+          "shareResized", "trashRejected", "exportList", "", "formats"}},
         {tr("&Window"), {"borderless", "onTop", "", "nextPane", "previousPane"}},
         {tr("&Help"), {"commands", "shortcuts", "", "commandLineTool", "about"}},
     };
@@ -461,6 +462,8 @@ void MainWindow::updateChrome()
         if (Settings::infoFileSize.value() && m_shownFileSize > 0)
             facts << QLocale().formattedDataSize(m_shownFileSize, 1, QLocale::DataSizeTraditionalFormat);
     }
+    if (!m_shownPath.isEmpty() && m_shownRating != 0)
+        facts << Xmp::describe(m_shownRating);
     m_fileInfo->setText(facts.join(QStringLiteral("  ·  ")));
 
     m_pixelReadout->setVisible(image && m_pixelColor.isValid() && Settings::infoPixel.value());

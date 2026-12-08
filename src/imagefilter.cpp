@@ -5,6 +5,7 @@
 
 #include "extraformats.h"
 #include "metadata.h"
+#include "ratings.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -29,7 +30,23 @@ bool ImageFilter::isEmpty() const
     return name.isEmpty() && extensions.isEmpty() && !modifiedFrom.isValid() && !modifiedTo.isValid()
            && !capturedFrom.isValid() && !capturedTo.isValid() && minWidth == 0 && maxWidth == 0
            && minHeight == 0 && maxHeight == 0 && shape == Shape::Any && minBytes == 0
-           && maxBytes == 0 && camera.isEmpty();
+           && maxBytes == 0 && camera.isEmpty() && rating == Rating::Any;
+}
+
+bool ImageFilter::matchesRating(Rating rule, int stars)
+{
+    switch (rule) {
+    case Rating::Any:
+        return true;
+    case Rating::Unrated:
+        return stars == 0;
+    case Rating::Rejected:
+        return stars == Ratings::kRejected;
+    case Rating::NotRejected:
+        return stars != Ratings::kRejected;
+    default:
+        return stars >= int(rule) - int(Rating::AtLeast1) + 1;
+    }
 }
 
 bool ImageFilter::matches(const QString &path) const
@@ -72,6 +89,9 @@ bool ImageFilter::matches(const QString &path) const
             || (capturedTo.isValid() && taken > capturedTo))
             return false;
     }
+    // Last: it may read a sidecar as well as the file.
+    if (rating != Rating::Any && !matchesRating(rating, Ratings::read(path)))
+        return false;
     return true;
 }
 
@@ -100,6 +120,21 @@ QString ImageFilter::describe() const
         parts << QObject::tr("file size limits");
     if (!camera.isEmpty())
         parts << QObject::tr("camera \"%1\"").arg(camera);
+    switch (rating) {
+    case Rating::Any:
+        break;
+    case Rating::Unrated:
+        parts << QObject::tr("unrated");
+        break;
+    case Rating::Rejected:
+        parts << QObject::tr("rejected");
+        break;
+    case Rating::NotRejected:
+        parts << QObject::tr("not rejected");
+        break;
+    default:
+        parts << QObject::tr("%1 or more").arg(Xmp::describe(int(rating) - int(Rating::AtLeast1) + 1));
+    }
     return parts.join(QStringLiteral(", "));
 }
 
@@ -117,6 +152,8 @@ QString ImageFilter::toText() const
     o["shape"] = int(shape);
     o["minBytes"] = double(minBytes); o["maxBytes"] = double(maxBytes);
     o["camera"] = camera;
+    if (rating != Rating::Any)
+        o["rating"] = int(rating);
     return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
 }
 
@@ -135,6 +172,8 @@ ImageFilter ImageFilter::fromText(const QString &text)
     f.shape = Shape(qBound(0, o["shape"].toInt(), 3));
     f.minBytes = qint64(o["minBytes"].toDouble()); f.maxBytes = qint64(o["maxBytes"].toDouble());
     f.camera = o["camera"].toString();
+    const int rating = o["rating"].toInt();
+    f.rating = rating >= 0 && rating <= int(Rating::NotRejected) ? Rating(rating) : Rating::Any;
     return f;
 }
 
@@ -160,7 +199,7 @@ struct FilterDialog::Widgets
     QCheckBox *useModified, *useCaptured, *subfolders;
     QDateEdit *modifiedFrom, *modifiedTo, *capturedFrom, *capturedTo;
     QSpinBox *minWidth, *maxWidth, *minHeight, *maxHeight, *minKb, *maxKb;
-    QComboBox *shape, *saved;
+    QComboBox *shape, *rating, *saved;
 };
 
 FilterDialog::FilterDialog(const ImageFilter &current, bool subfolders, QWidget *parent)
@@ -201,6 +240,11 @@ FilterDialog::FilterDialog(const ImageFilter &current, bool subfolders, QWidget 
     w->minKb = spin(10000000, tr(" KB")); w->maxKb = spin(10000000, tr(" KB"));
     w->shape = new QComboBox;
     w->shape->addItems({tr("Any shape"), tr("Landscape"), tr("Portrait"), tr("Square")});
+    w->rating = new QComboBox;
+    // In the order of ImageFilter::Rating.
+    w->rating->addItems({tr("Any rating"), tr("★ or more"), tr("★★ or more"), tr("★★★ or more"),
+                         tr("★★★★ or more"), tr("★★★★★"), tr("Unrated"), tr("Rejected"), tr("Not rejected")});
+    w->rating->setAccessibleName(tr("Rating"));
     w->subfolders = new QCheckBox(tr("Search in subfolders too"));
     w->subfolders->setChecked(subfolders);
 
@@ -223,6 +267,7 @@ FilterDialog::FilterDialog(const ImageFilter &current, bool subfolders, QWidget 
     form->addRow(tr("File size"), range(w->minKb, w->maxKb));
     form->addRow(tr("Shape"), w->shape);
     form->addRow(tr("Camera"), w->camera);
+    form->addRow(tr("Rating"), w->rating);
     form->addRow(w->subfolders);
 
     // Saved searches
@@ -299,6 +344,7 @@ void FilterDialog::load(const ImageFilter &f)
     w->minHeight->setValue(f.minHeight); w->maxHeight->setValue(f.maxHeight);
     w->minKb->setValue(int(f.minBytes / 1024)); w->maxKb->setValue(int(f.maxBytes / 1024));
     w->shape->setCurrentIndex(int(f.shape));
+    w->rating->setCurrentIndex(int(f.rating));
 }
 
 ImageFilter FilterDialog::filter() const
@@ -327,6 +373,7 @@ ImageFilter FilterDialog::filter() const
     f.minHeight = w->minHeight->value(); f.maxHeight = w->maxHeight->value();
     f.minBytes = qint64(w->minKb->value()) * 1024; f.maxBytes = qint64(w->maxKb->value()) * 1024;
     f.shape = ImageFilter::Shape(w->shape->currentIndex());
+    f.rating = ImageFilter::Rating(w->rating->currentIndex());
     return f;
 }
 
