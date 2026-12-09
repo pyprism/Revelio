@@ -529,6 +529,11 @@ int main(int argc, char *argv[])
     QLocalServer server;
     if (handOverAllowed && handover == Handover::NoneRunning)
         listen(server);
+#ifdef Q_OS_MACOS
+    // Started from Finder with a file: the file arrives as an event once the loop runs.
+    if (request.paths.isEmpty() && request.urls.isEmpty() && request.standardInputFile.isEmpty())
+        window.holdStartScreen(std::chrono::milliseconds(500));
+#endif
     window.show();
 #ifdef Q_OS_WIN
     releasePipes();
