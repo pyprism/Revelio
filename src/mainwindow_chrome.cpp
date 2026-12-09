@@ -24,6 +24,7 @@
 #include <QClipboard>
 #include <QDockWidget>
 #include <QDateTime>
+#include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -151,9 +152,7 @@ void MainWindow::createChrome()
     m_pixel->setTextInteractionFlags(Qt::NoTextInteraction);
     readout->addWidget(m_pixel, 1);
     m_pixelReadout->setCursor(Qt::PointingHandCursor);
-    m_pixelReadout->setToolTip(tr("Click to copy the color; click again for the next format.\n"
-                                  "%1 copies the color under the pointer the same way.")
-                                   .arg(action(QStringLiteral("copyColor"))->shortcut().toString(QKeySequence::NativeText)));
+    m_pixelReadout->setToolTip(pixelReadoutTip());
     m_pixelReadout->setContextMenuPolicy(Qt::ActionsContextMenu);
     if (auto *formats = findChild<QMenu *>(QStringLiteral("colorMenu")))
         m_pixelReadout->addActions(formats->actions());
@@ -246,10 +245,20 @@ void MainWindow::arrangeMenus()
          {"compare", "compareEdited", "overlay", "toggleLast", "", "duplicates", "similar", "", "@batchMenu",
           "shareResized", "trashRejected", "exportList", "", "formats"}},
         {tr("&Window"), {"borderless", "onTop", "", "nextPane", "previousPane"}},
-        {tr("&Help"), {"commands", "shortcuts", "", "commandLineTool", "about"}},
+        {tr("&Help"), {"commands", "shortcuts", "", "commandLineTool", "checkForUpdates", "about"}},
     };
 
     // The menus of before stay as owners of their actions; they leave the menu bar.
+    // Actions with a menu role leave them too: macOS puts such an action in the
+    // application menu once for every menu that holds it.
+    for (QAction *top : menuBar()->actions()) {
+        if (QMenu *old = top->menu()) {
+            for (QAction *action : old->actions()) {
+                if (action->menuRole() != QAction::NoRole && action->menuRole() != QAction::TextHeuristicRole)
+                    old->removeAction(action);
+            }
+        }
+    }
     menuBar()->clear();
     for (const Menu &spec : layout) {
         QMenu *menu = menuBar()->addMenu(spec.title);
@@ -414,6 +423,16 @@ void Swatch::paintEvent(QPaintEvent *)
     painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
 }
 
+void MainWindow::holdStartScreen(std::chrono::milliseconds time)
+{
+    m_startHeld = true;
+    updateChrome();
+    QTimer::singleShot(time, this, [this] {
+        m_startHeld = false;
+        updateChrome();
+    });
+}
+
 void MainWindow::updateChrome()
 {
     if (!m_controls)
@@ -421,8 +440,8 @@ void MainWindow::updateChrome()
     const bool image = m_view->hasImage();
     m_controls->setAvailable(image);
     m_controls->setZoom(m_view->zoom());
-    const bool start = m_view->showsPlaceholder() && m_playlist.isEmpty() && m_directory.isEmpty();
-    m_view->setPlaceholderHidden(start);
+    const bool start = m_view->showsPlaceholder() && m_playlist.isEmpty() && m_directory.isEmpty() && !m_startHeld;
+    m_view->setPlaceholderHidden(start || m_startHeld);
     if (start != m_start->isVisible())
         m_start->setVisible(start);
     // The info line, unless it is turned off, in full screen, or has nothing to say yet.
@@ -490,8 +509,16 @@ QString colorText(const QColor &color, int format)
     }
 }
 constexpr int kColorFormats = 3; // hex, rgb, hsl: what C goes through
-const char *const kFormatNames[] = {"Hex", "RGB", "HSL"};
+const char *const kFormatNames[] = {QT_TRANSLATE_NOOP("MainWindow", "Hex"), QT_TRANSLATE_NOOP("MainWindow", "RGB"),
+                                    QT_TRANSLATE_NOOP("MainWindow", "HSL")};
 } // namespace
+
+QString MainWindow::pixelReadoutTip() const
+{
+    return tr("Click to copy the color; click again for the next format.\n"
+              "%1 copies the color under the pointer the same way.")
+        .arg(action(QStringLiteral("copyColor"))->shortcut().toString(QKeySequence::NativeText));
+}
 
 void MainWindow::showPixel(const QPoint &at, const QColor &color, const QString &name)
 {
@@ -555,7 +582,7 @@ void MainWindow::copyColorText(int format)
                              : tr("%1 (%2)").arg(text, ColorVision::colorName(m_pixelColor));
     if (cycling) {
         const QString again = action(QStringLiteral("copyColor"))->shortcut().toString(QKeySequence::NativeText);
-        notify(tr("Copied %1  ·  %2 again for %3").arg(said, again, tr(kFormatNames[(format + 1) % kColorFormats])));
+        notify(tr("Copied %1  ·  %2 again for %3").arg(said, again, QCoreApplication::translate("MainWindow", kFormatNames[(format + 1) % kColorFormats])));
     } else {
         notify(tr("Copied %1").arg(said));
     }
@@ -591,10 +618,16 @@ void MainWindow::findCommand()
     }
     const QStringList recent = Settings::recent.value();
     for (const QString &path : recent.mid(0, 8)) {
+        // Whether the file is still there is checked when it is chosen: asking now could wait on a
+        // network drive that is gone.
         const QFileInfo info(path);
-        if (info.exists())
-            entries.append({QString(), tr("Open %1").arg(info.fileName()), info.absolutePath(), QString(),
-                            [this, path] { open({path}); }});
+        entries.append({QString(), tr("Open %1").arg(info.fileName()), info.absolutePath(), QString(),
+                        [this, path] {
+                            if (QFileInfo::exists(path))
+                                open({path});
+                            else
+                                notify(tr("%1 is no longer there.").arg(QDir::toNativeSeparators(path)), 4000);
+                        }});
     }
     m_palette->open(entries, Settings::recentCommands.value(), m_playlist.count(),
                     [this](int number) {
