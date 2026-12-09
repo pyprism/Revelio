@@ -215,45 +215,39 @@ void MainWindow::checkForUpdates()
 {
     if (m_updateCheck)
         return;
-    const QUrl api = UpdateCheck::apiUrl();
+    const QUrl latest = UpdateCheck::latestUrl();
     if (QMessageBox::question(this, tr("Check for Updates"),
-            tr("Revelio will connect to %1 and ask for the latest release of the project. Nothing "
-               "else is sent. Continue?").arg(api.host()),
+            tr("Revelio will connect to %1 and ask which release of the project is the latest. Nothing "
+               "else is sent. Continue?").arg(latest.host()),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
         != QMessageBox::Yes)
         return;
     if (!m_network)
         m_network = new QNetworkAccessManager(this);
-    QNetworkRequest request(api);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    request.setMaximumRedirectsAllowed(3);
+    QNetworkRequest request(latest);
+    // The answer is the redirect itself, which names the release; the page behind it is not fetched.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(kTimeoutMs / 3);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Revelio"));
-    request.setRawHeader("Accept", "application/vnd.github+json");
-    QNetworkReply *reply = m_network->get(request);
+    QNetworkReply *reply = m_network->head(request);
     m_updateCheck = reply;
     notify(tr("Looking for updates…"), 15000);
-    constexpr qint64 kMaximumAnswer = 1024 * 1024;
-    connect(reply, &QNetworkReply::readyRead, reply, [reply] {
-        if (reply->bytesAvailable() > kMaximumAnswer)
-            reply->abort();
-    });
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
         reply->deleteLater();
         clearNotice();
-        // Message boxes run an event loop: not from inside the reply's own signal.
-        const QByteArray body = reply->error() == QNetworkReply::NoError ? reply->read(kMaximumAnswer) : QByteArray();
         const bool failed = reply->error() != QNetworkReply::NoError;
         const QString why = reply->errorString();
-        QTimer::singleShot(0, this, [this, body, failed, why] {
+        const QUrl location = reply->header(QNetworkRequest::LocationHeader).toUrl();
+        // Message boxes run an event loop: not from inside the reply's own signal.
+        QTimer::singleShot(0, this, [this, failed, why, location] {
             const QString title = tr("Check for Updates");
             if (failed) {
                 QMessageBox::warning(this, title, tr("The check failed: %1").arg(why));
                 return;
             }
-            const UpdateCheck::Release release = UpdateCheck::parse(body);
+            const UpdateCheck::Release release = UpdateCheck::parse(location);
             if (!release.valid()) {
-                QMessageBox::warning(this, title, tr("The answer was not a release of Revelio."));
+                QMessageBox::warning(this, title, tr("No release of Revelio was found."));
                 return;
             }
             const QString current = QApplication::applicationVersion();

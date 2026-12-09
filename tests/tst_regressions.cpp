@@ -1226,14 +1226,15 @@ private slots:
         QVERIFY(UpdateCheck::isNewer("1.2.4", "1.2.3-dev"));
         QVERIFY(!UpdateCheck::isNewer("1.2.3", "1.2.3-dev")); // a dev build of 1.2.3 is not behind 1.2.3
         QVERIFY(!UpdateCheck::isNewer("nonsense", "1.2.3"));
-        const QByteArray good = "{\"tag_name\":\"v2.0.1\",\"html_url\":\"https://github.com/pyprism/Revelio/releases/tag/v2.0.1\"}";
-        const UpdateCheck::Release release = UpdateCheck::parse(good);
+        const UpdateCheck::Release release =
+            UpdateCheck::parse(QUrl("https://github.com/pyprism/Revelio/releases/tag/v2.0.1"));
         QVERIFY(release.valid());
         QCOMPARE(release.version, QStringLiteral("2.0.1"));
-        // A page elsewhere, a draft or a pre-release is never offered.
-        QVERIFY(!UpdateCheck::parse("{\"tag_name\":\"v2.0.1\",\"html_url\":\"https://evil.example/releases/\"}").valid());
-        QVERIFY(!UpdateCheck::parse("{\"tag_name\":\"v2.0.1\",\"prerelease\":true,\"html_url\":\"https://github.com/pyprism/Revelio/releases/tag/v2.0.1\"}").valid());
-        QVERIFY(!UpdateCheck::parse("not json").valid());
+        // A page elsewhere, or one that is no release, is never offered.
+        QVERIFY(!UpdateCheck::parse(QUrl("https://evil.example/pyprism/Revelio/releases/tag/v2.0.1")).valid());
+        QVERIFY(!UpdateCheck::parse(QUrl("https://github.com/pyprism/Revelio/releases")).valid());
+        QVERIFY(!UpdateCheck::parse(QUrl("https://github.com/pyprism/Revelio/releases/tag/nightly")).valid());
+        QVERIFY(!UpdateCheck::parse(QUrl()).valid());
     }
 };
 

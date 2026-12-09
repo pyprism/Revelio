@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include <QByteArray>
 #include <QString>
 #include <QUrl>
 
@@ -11,8 +10,10 @@
 // user asks for it and agrees to it. These parts hold no network code, so that they can be tested.
 namespace UpdateCheck {
 
-// Where the latest release is asked for, and the only pages that are offered afterwards.
-QUrl apiUrl();
+// Where the latest release is asked for: the page GitHub redirects to the page of the newest
+// release. Not the API, whose limit for programs without an account (60 an hour for all of an
+// address) is often used up.
+QUrl latestUrl();
 QString releasesPrefix();
 
 struct Release
@@ -22,9 +23,9 @@ struct Release
     bool valid() const { return !version.isEmpty() && page.isValid(); }
 };
 
-// Reads the answer of the API. Invalid for anything that is not a release of this project:
-// the page is taken from the answer only if it is under releasesPrefix().
-Release parse(const QByteArray &json);
+// Reads where latestUrl() redirects to. Invalid for anything but the page of a release of this
+// project (under releasesPrefix(), ending in a version tag).
+Release parse(const QUrl &location);
 
 // Whether `latest` is a later version than `current`. "1.2.3-dev" counts as 1.2.3.
 bool isNewer(const QString &latest, const QString &current);

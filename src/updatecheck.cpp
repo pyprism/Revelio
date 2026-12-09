@@ -3,15 +3,13 @@
 
 #include "updatecheck.h"
 
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QRegularExpression>
 
 namespace UpdateCheck {
 
-QUrl apiUrl()
+QUrl latestUrl()
 {
-    return QUrl(QStringLiteral("https://api.github.com/repos/pyprism/Revelio/releases/latest"));
+    return QUrl(QStringLiteral("https://github.com/pyprism/Revelio/releases/latest"));
 }
 
 QString releasesPrefix()
@@ -30,15 +28,14 @@ QList<int> numbers(const QString &version)
 }
 } // namespace
 
-Release parse(const QByteArray &json)
+Release parse(const QUrl &location)
 {
-    const QJsonObject object = QJsonDocument::fromJson(json).object();
-    const QString tag = object.value(QStringLiteral("tag_name")).toString();
-    const QString page = object.value(QStringLiteral("html_url")).toString();
-    if (numbers(tag).isEmpty() || !page.startsWith(releasesPrefix()))
+    const QString page = location.toString(QUrl::RemoveUserInfo | QUrl::RemoveQuery | QUrl::RemoveFragment);
+    const QString marker = releasesPrefix() + QStringLiteral("tag/");
+    if (!page.startsWith(marker))
         return {};
-    // A draft or a pre-release is not what "latest" should offer.
-    if (object.value(QStringLiteral("draft")).toBool() || object.value(QStringLiteral("prerelease")).toBool())
+    const QString tag = page.mid(marker.size());
+    if (tag.contains(QLatin1Char('/')) || numbers(tag).isEmpty())
         return {};
     Release release;
     release.version = tag.startsWith(QLatin1Char('v')) ? tag.mid(1) : tag;
