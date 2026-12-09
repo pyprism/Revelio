@@ -27,6 +27,9 @@ QString moveTo(const QString &path, const QString &directory, QString *newPath =
 QString freeName(const QString &directory, const QString &fileName);
 // Writes atomically; the destination is untouched if encoding fails.
 QString save(const QImage &image, const QString &destination);
+// The same picture without the text a decoder found in the file (PNG text, XMP with a
+// location, a description): a written copy must not carry it along.
+QImage withoutText(const QImage &image);
 QString permanentlyDelete(const QString &path);
 // Changes a file's bytes: `change` gets them and returns the new ones, or sets `error`.
 // The same length is written in place, which keeps what the file system knows of the
