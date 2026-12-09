@@ -14,8 +14,10 @@
 #include <QNativeGestureEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QScrollBar>
 #include <QSvgRenderer>
+#include <QThreadPool>
 #include <QVariantAnimation>
 #include <QWheelEvent>
 
@@ -623,12 +625,10 @@ void ImageView::setClipping(bool clipping)
     update();
 }
 
+namespace {
 // Marks pixels that are (nearly) black in blue and (nearly) white in red.
-QImage ImageView::clipMask()
+QImage buildClipMask(QImage source)
 {
-    if (!m_clipMask.isNull() || m_image.isNull())
-        return m_clipMask;
-    QImage source = m_image;
     constexpr int kLimit = 3000;
     if (qMax(source.width(), source.height()) > kLimit)
         source = source.scaled(kLimit, kLimit, Qt::KeepAspectRatio, Qt::FastTransformation);
@@ -649,7 +649,33 @@ QImage ImageView::clipMask()
                 out[x] = 0;
         }
     }
-    m_clipMask = mask;
+    return mask;
+}
+} // namespace
+
+// The mask of the picture on show. It is made on a thread of its own and drawn once it is
+// there, so that painting never waits for it.
+QImage ImageView::clipMask()
+{
+    if (!m_clipMask.isNull() || m_image.isNull() || m_clipPending)
+        return m_clipMask;
+    m_clipPending = true;
+    const QImage source = m_image;
+    const qint64 key = source.cacheKey();
+    QPointer<ImageView> self(this);
+    QThreadPool::globalInstance()->start([self, source, key] {
+        const QImage mask = buildClipMask(source);
+        if (!self)
+            return;
+        QMetaObject::invokeMethod(self.data(), [self, mask, key] {
+            if (!self)
+                return;
+            self->m_clipPending = false;
+            if (!self->m_image.isNull() && self->m_image.cacheKey() == key)
+                self->m_clipMask = mask;
+            self->update(); // draws the mask, or asks for the one of the picture now on show
+        }, Qt::QueuedConnection);
+    });
     return m_clipMask;
 }
 
@@ -856,7 +882,15 @@ void ImageView::paintEvent(QPaintEvent *)
             at.setY(qBound(0, at.y(), qMax(0, height() - size)));
             const QRect box(at, QSize(size, size));
             painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
-            painter.drawImage(box, patch);
+            // Turned and mirrored as the picture under it is, so it shows what is around the pointer.
+            painter.save();
+            painter.setClipRect(box);
+            painter.translate(box.x() + size / 2.0, box.y() + size / 2.0);
+            painter.rotate(totalRotation());
+            if (!m_original)
+                painter.scale(m_flipX ? -1 : 1, m_flipY ? -1 : 1);
+            painter.drawImage(QRect(-size / 2, -size / 2, size, size), patch);
+            painter.restore();
             painter.setPen(QPen(Qt::black, 2));
             painter.setBrush(Qt::NoBrush);
             painter.drawRect(box);
@@ -999,8 +1033,8 @@ void ImageView::mouseMoveEvent(QMouseEvent *event)
         return;
     }
     // The buffer may be smaller than the file's image.
-    const int x = qMin(m_image.width() - 1, pixel.x() * m_image.width() / m_fullSize.width());
-    const int y = qMin(m_image.height() - 1, pixel.y() * m_image.height() / m_fullSize.height());
+    const int x = qMin(m_image.width() - 1, int(qint64(pixel.x()) * m_image.width() / m_fullSize.width()));
+    const int y = qMin(m_image.height() - 1, int(qint64(pixel.y()) * m_image.height() / m_fullSize.height()));
     emit pixelHovered(pixel, m_image.pixelColor(x, y));
 }
 
