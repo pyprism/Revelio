@@ -32,6 +32,7 @@ public:
 
 signals:
     void openRequested(const QString &path);
+    void trashRequested(const QStringList &paths);
 };
 
 // Two images side by side with synchronized zoom and pan.
@@ -61,6 +62,8 @@ public:
 private:
     void refresh();
     QImage m_first, m_second;
+    QImage m_fitted; // the second, fitted to the first
+    double m_mean = 0.0; // mean difference in percent
     class ImageView *m_view;
     class QComboBox *m_mode;
     class QSlider *m_opacity;
