@@ -31,15 +31,18 @@
 #include <sys/stat.h>
 #endif
 
-Histogram Histogram::of(const QImage &image)
+Histogram Histogram::of(const QImage &image, const QRect &region)
 {
     Histogram result;
     if (image.isNull())
         return result;
+    const QRect area = region.isNull() ? image.rect() : region.intersected(image.rect());
+    if (area.isEmpty())
+        return result;
     // Sampling about a quarter megapixel is plenty for the shape of the curve.
-    const int step = qMax(1, int(std::sqrt(double(image.width()) * image.height() / 262144.0)));
-    for (int y = 0; y < image.height(); y += step) {
-        for (int x = 0; x < image.width(); x += step) {
+    const int step = qMax(1, int(std::sqrt(double(area.width()) * area.height() / 262144.0)));
+    for (int y = area.top(); y <= area.bottom(); y += step) {
+        for (int x = area.left(); x <= area.right(); x += step) {
             const QRgb pixel = image.pixel(x, y);
             ++result.red[qRed(pixel)];
             ++result.green[qGreen(pixel)];
@@ -56,10 +59,10 @@ HistogramWidget::HistogramWidget(QWidget *parent)
     setMinimumSize(256, 120);
 }
 
-void HistogramWidget::setImage(const QImage &image)
+void HistogramWidget::setImage(const QImage &image, const QRect &region)
 {
     m_empty = image.isNull();
-    m_histogram = Histogram::of(image);
+    m_histogram = Histogram::of(image, region);
     update();
 }
 
