@@ -69,6 +69,12 @@ void MainWindow::createColorVisionMenu(QMenu *view)
         });
         m_strengthActions << action;
     }
+    // The amount the tuning arrived at, when it is none of those above.
+    m_strengthCustom = strength->addAction(QString());
+    m_strengthCustom->setObjectName(QStringLiteral("strengthTuned"));
+    m_strengthCustom->setCheckable(true);
+    m_strengthCustom->setVisible(false);
+    strengths->addAction(m_strengthCustom);
     menu->addSeparator();
     m_patternsAction = command(menu, "colorPatterns", tr("Show &Patterns for Colors"), {});
     m_patternsAction->setCheckable(true);
@@ -171,8 +177,17 @@ void MainWindow::syncColorVisionActions()
     const ColorVision::Display display = ColorVision::display();
     m_correctColors->setChecked(!display.correction.isIdentity());
     const int percent = qRound(Settings::colorVisionAmount.value() * 100);
-    for (QAction *action : std::as_const(m_strengthActions))
-        action->setChecked(!display.correction.isIdentity() && action->data().toInt() == percent);
+    bool listed = false;
+    for (QAction *action : std::as_const(m_strengthActions)) {
+        const bool same = !display.correction.isIdentity() && action->data().toInt() == percent;
+        action->setChecked(same);
+        listed |= action->data().toInt() == percent;
+    }
+    if (m_strengthCustom) {
+        m_strengthCustom->setVisible(!listed && !display.correction.isIdentity());
+        m_strengthCustom->setText(tr("%1% (tuned)").arg(percent));
+        m_strengthCustom->setChecked(!listed && !display.correction.isIdentity());
+    }
     m_patternsAction->setChecked(display.patterns);
     for (int i = 0; i < m_simulateActions.size(); ++i)
         m_simulateActions.at(i)->setChecked(int(g_simulated) == i);
