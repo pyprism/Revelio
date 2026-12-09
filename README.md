@@ -162,7 +162,8 @@ three types.
 [above](#made-for-color-blind-eyes).
 
 **It is fast where you feel it.** Revelio decodes the next pictures while you look at the current
-one, two ahead in the direction you are going, so pressing → shows the next photo instantly. Hold
+one, up to two ahead in the direction you are going (fewer when the image cache is small, none in low
+memory mode), so pressing → shows the next photo instantly. Hold
 the key down and every photo on the way still appears. Pictures open at screen size, and the full
 resolution loads only when you zoom in, so even large photos open quickly and leave memory free.
 
@@ -333,7 +334,7 @@ revelio [options] [file | folder | web address | -]...
 | `-f`, `--fullscreen` | Start in full screen |
 | `-z`, `--zoom <level>` | Show every image at a percentage (`150` or `150%`), or `fit`, `width` or `height` |
 | `-s`, `--slideshow` | Start a slideshow |
-| `-t`, `--interval <seconds>` | Seconds per image, from 0.2; starts a slideshow |
+| `-t`, `--interval <seconds>` | Seconds per image, from 0.2 (Preferences go from 1 second); starts a slideshow |
 | `--shuffle` | Start a slideshow in random order |
 | `-r`, `--recursive` | Include subfolders |
 | `--sort <field>` | `name`, `modified`, `created`, `captured`, `size`, `dimensions` or `type` |
@@ -377,7 +378,8 @@ an image as stored. Saved copies keep a profile, converted to sRGB. Revelio does
 monitor's profile, and HDR and wide-gamut output are not supported.
 
 Revelio makes no network connections on its own. It contacts a server only when you open a web
-address, and asks first. Showing a photo's location hands the coordinates to your web browser,
+address, or choose **Help › Check for Updates**, and asks first. The update check asks GitHub for the
+latest release of the project, sends nothing else, and opens the download page in your browser. Showing a photo's location hands the coordinates to your web browser,
 also after asking.
 
 </details>
