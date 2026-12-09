@@ -15,6 +15,7 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
+#include <QHash>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -163,18 +164,52 @@ void MainWindow::refreshFileList()
     const QStringList files = m_playlist.files();
     m_updatingList = true;
     if (files != m_listed) {
-        m_fileList->clear();
         QPixmap blank(m_fileList->iconSize());
         blank.fill(Qt::transparent);
         const QIcon placeholder(blank);
         const bool pictures = Settings::thumbnails.value();
-        for (const QString &path : files) {
+        const auto makeItem = [&](const QString &path) {
             const Thumbnail *kept = pictures ? m_thumbs.object(path) : nullptr;
             const QPixmap *cached = kept && !kept->pixmap.isNull() ? &kept->pixmap : nullptr;
-            auto *item = new QListWidgetItem(cached ? QIcon(*cached) : pictures ? placeholder : QIcon(), QFileInfo(path).fileName(), m_fileList);
+            auto *item = new QListWidgetItem(cached ? QIcon(*cached) : pictures ? placeholder : QIcon(),
+                                             QFileInfo(path).fileName());
             item->setData(Qt::UserRole, path);
             item->setData(Qt::UserRole + 1, cached != nullptr);
             item->setToolTip(QDir::toNativeSeparators(path));
+            return item;
+        };
+        // Files taken out or put in (a trashed file, a new one in the folder) change the rows
+        // they concern; the rest of a long list is left as it is.
+        bool changed = false;
+        if (!m_listed.isEmpty() && !files.isEmpty() && files.size() != m_listed.size()
+            && m_fileList->count() == m_listed.size()) {
+            const bool removing = files.size() < m_listed.size();
+            const QStringList &longer = removing ? m_listed : files, &shorter = removing ? files : m_listed;
+            QList<int> extra; // rows of the longer list that the shorter one lacks
+            int matched = 0;
+            for (int i = 0; i < longer.size(); ++i) {
+                if (matched < shorter.size() && longer.at(i) == shorter.at(matched))
+                    ++matched;
+                else
+                    extra << i;
+            }
+            if (matched == shorter.size()) {
+                changed = true;
+                if (removing) {
+                    for (int k = extra.size() - 1; k >= 0; --k)
+                        delete m_fileList->takeItem(extra.at(k));
+                } else {
+                    for (int row : std::as_const(extra))
+                        m_fileList->insertItem(row, makeItem(files.at(row)));
+                }
+                m_thumbFullPass = true;
+            }
+        }
+        if (!changed) {
+            m_fileList->clear();
+            for (const QString &path : files)
+                m_fileList->addItem(makeItem(path));
+            m_thumbFullPass = true;
         }
         m_listed = files;
     }
@@ -198,8 +233,12 @@ QStringList MainWindow::selectedPaths() const
             paths << item->data(Qt::UserRole).toString();
         // Keep the playlist order, whatever order the clicks came in.
         const QStringList order = m_playlist.files();
-        std::sort(paths.begin(), paths.end(), [&order](const QString &a, const QString &b) {
-            return order.indexOf(a) < order.indexOf(b);
+        QHash<QString, int> position; // looked up once, not searched for in every comparison
+        position.reserve(order.size());
+        for (int i = 0; i < order.size(); ++i)
+            position.insert(order.at(i), i);
+        std::sort(paths.begin(), paths.end(), [&position](const QString &a, const QString &b) {
+            return position.value(a, -1) < position.value(b, -1);
         });
     }
     if (paths.isEmpty() && !m_shownPath.isEmpty())
@@ -402,7 +441,15 @@ void MainWindow::editExternally()
             return;
         Settings::editor.set(program);
     }
-    if (!QProcess::startDetached(program, {m_shownPath}))
+    bool started = false;
+#ifdef Q_OS_MACOS
+    // An application is a folder ending in .app: it is opened, not run.
+    if (program.endsWith(QLatin1String(".app"), Qt::CaseInsensitive) && QFileInfo(program).isDir())
+        started = QProcess::startDetached(QStringLiteral("/usr/bin/open"), {QStringLiteral("-a"), program, m_shownPath});
+    else
+#endif
+        started = QProcess::startDetached(program, {m_shownPath});
+    if (!started)
         QMessageBox::warning(this, tr("External Editor"),
                              tr("Could not start %1. Check the program in the preferences.")
                                  .arg(QDir::toNativeSeparators(program)));
