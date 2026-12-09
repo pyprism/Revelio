@@ -4,7 +4,9 @@
 #include "animator.h"
 
 #include "colorvision.h"
+#include "imageloader.h"
 
+#include <QColorSpace>
 #include <QImageReader>
 #include <QPointer>
 #include <QThreadPool>
@@ -13,6 +15,14 @@
 #include <memory>
 
 namespace {
+
+// As the first picture is shown: in sRGB, when the file carries a profile of its own.
+void toSrgb(QImage &image)
+{
+    static const QColorSpace srgb(QColorSpace::SRgb);
+    if (ImageLoader::colorManagement() && image.colorSpace().isValid() && image.colorSpace() != srgb)
+        image.convertToColorSpace(srgb);
+}
 
 // Lives on the animator thread.
 class FrameWorker : public QObject
@@ -73,6 +83,7 @@ public:
         }
         if (image.isNull())
             return;
+        toSrgb(image);
         m_index = m_reader->currentImageNumber() + 1;
         Animator *owner = m_owner;
         const int shown = qMax(0, m_reader->currentImageNumber());
@@ -123,6 +134,7 @@ public:
             if (!m_reader->read(&image))
                 return; // damaged file: keep the last good frame
         }
+        toSrgb(image);
         const int stored = m_reader->nextImageDelay();
         const int delay = int((stored > 10 ? stored : 100) / m_speed);
         const int index = qMax(0, m_reader->currentImageNumber());
