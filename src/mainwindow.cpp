@@ -75,6 +75,20 @@
 #endif
 
 namespace {
+
+// Hands the files the system asks to open to the window they belong to.
+class OutsideOpenFilter : public QObject
+{
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        if (event->type() != QEvent::FileOpen)
+            return false;
+        MainWindow *window = MainWindow::target();
+        return window && window->handleFileOpen(static_cast<QFileOpenEvent *>(event));
+    }
+};
 constexpr int kMaximumRecent = 10;
 
 QList<MainWindow *> &windows() // most recently used first
@@ -189,7 +203,14 @@ MainWindow::MainWindow(QWidget *parent)
         }
         openRequest(request);
     });
-    qApp->installEventFilter(this); // macOS "Open With"
+    m_view->installEventFilter(this); // the mouse over the image brings up the controls
+    // macOS "Open With": one filter for the application, not one for each window.
+    static OutsideOpenFilter *const outsideOpen = [] {
+        auto *filter = new OutsideOpenFilter(qApp);
+        qApp->installEventFilter(filter);
+        return filter;
+    }();
+    Q_UNUSED(outsideOpen)
 #ifndef QT_NO_DEBUG
     // Every named action is in the registry, or lookups by id would miss it.
     for (const QAction *action : findChildren<QAction *>()) {
@@ -352,7 +373,15 @@ void MainWindow::createActions()
         bool ok = false;
         const QString name = QInputDialog::getText(this, tr("New Folder"), tr("Folder name:"),
                                                    QLineEdit::Normal, QString(), &ok);
-        if (ok && !name.isEmpty() && !QDir(m_directory).mkdir(name))
+        if (!ok || name.isEmpty())
+            return;
+        // One folder, here: not a path, not the folder above.
+        if (name == QLatin1String(".") || name == QLatin1String("..") || name.contains(QLatin1Char('/'))
+            || name.contains(QLatin1Char('\\'))) {
+            QMessageBox::warning(this, tr("New Folder"), tr("\"%1\" is not a valid folder name.").arg(name));
+            return;
+        }
+        if (!QDir(m_directory).mkdir(name))
             QMessageBox::warning(this, tr("New Folder"), tr("The folder could not be created."));
     });
     command(file, "openMap", tr("Show Location on a Ma&p…"), {}, [this] { openMap(); });
@@ -687,6 +716,7 @@ void MainWindow::createActions()
                 [this] { installCommandLineTool(); })
             ->setMenuRole(QAction::ApplicationSpecificRole);
     }
+    command(help, "checkForUpdates", tr("Check for &Updates…"), {}, [this] { checkForUpdates(); });
     command(help, "about", tr("&About Revelio"), {}, [this] { about(); })
         ->setMenuRole(QAction::AboutRole);
 
@@ -799,12 +829,14 @@ void MainWindow::open(const QStringList &paths)
     if (files.isEmpty())
         return;
 
+    // Files that arrive while the list is being gathered join it; the picture on show stays.
+    const QString keep = m_gathering ? m_playlist.current() : QString();
     cancelPendingWork();
     m_directory = files.size() == 1 && QFileInfo::exists(files.first())
                       ? QFileInfo(files.first()).absolutePath()
                       : QString();
     m_playlist.clear();
-    m_playlist.set(files, files.first());
+    m_playlist.set(files, !keep.isEmpty() && files.contains(keep) ? keep : files.first());
     addRecent(files.first());
     watch(m_directory);
     showCurrent(); // show the requested file before the folder scan finishes
@@ -1132,17 +1164,17 @@ void MainWindow::updateHistogram()
         m_histogram->setImage(QImage());
         return;
     }
-    QImage source = m_view->image();
+    const QImage source = m_view->image();
     // A region chosen with Shift + drag limits the histogram to that part.
     const QRect region = m_view->selection();
+    QRect part; // the region in the pixels of the picture held, which may be a reduced one
     if (!region.isEmpty() && !source.isNull() && m_view->imageSize().width() > 0) {
         const double scale = double(source.width()) / m_view->imageSize().width();
-        source = source.copy(QRect(QPoint(int(region.x() * scale), int(region.y() * scale)),
-                                   QSize(qMax(1, int(region.width() * scale)),
-                                         qMax(1, int(region.height() * scale)))));
+        part = QRect(QPoint(int(region.x() * scale), int(region.y() * scale)),
+                     QSize(qMax(1, int(region.width() * scale)), qMax(1, int(region.height() * scale))));
     }
     m_histogram->setNote(region.isEmpty() ? QString() : tr("Selection %1 × %2").arg(region.width()).arg(region.height()));
-    m_histogram->setImage(source);
+    m_histogram->setImage(source, part);
 }
 
 void MainWindow::releaseMemory()
@@ -1469,7 +1501,7 @@ void MainWindow::showMap(const std::optional<std::pair<double, double>> &positio
 
 void MainWindow::saveCopy(const QRect &region)
 {
-    if (!canActOnShownImage())
+    if (!canActOnShownImage() || m_fileBusy)
         return;
     const auto resume = holdStill();
     const QString source = m_shownPath;
@@ -1481,54 +1513,72 @@ void MainWindow::saveCopy(const QRect &region)
     const QString target = QFileDialog::getSaveFileName(
         this, title, suggestion, tr("Images (*.png *.jpg *.jpeg *.bmp *.tiff *.webp)"));
     const bool overwrites = !target.isEmpty() && FileOps::isSameFile(source, target);
-    if (!target.isEmpty()
-        && (!overwrites
-            || QMessageBox::warning(this, tr("Revelio"),
+    if (target.isEmpty()
+        || (overwrites
+            && QMessageBox::warning(this, tr("Revelio"),
                    tr("This overwrites the original file. Metadata will be lost. Continue?"),
-                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)) {
-        withFullImage([this, target, source, animated, title](const QImage &image) {
-            const QString error = image.isNull() ? tr("The image is too large to export.")
-                                                 : FileOps::save(image, target);
-            if (!error.isEmpty()) {
-                QMessageBox::warning(this, title, error);
-                return;
-            }
-            // The copy has no camera information unless the user asks for it.
-            const QString format = QFileInfo(target).suffix().toLower();
-            const bool canHold = format == QLatin1String("jpg") || format == QLatin1String("jpeg")
-                                 || format == QLatin1String("png") || format == QLatin1String("webp")
-                                 || format == QLatin1String("tif") || format == QLatin1String("tiff");
-            if (!animated && canCopyMetadata() && canHold && QFileInfo::exists(source)
-                && !FileOps::isSameFile(source, target)) {
-                const bool location = readExifSummary(source).hasGps;
-                QMessageBox ask(QMessageBox::Question, title,
-                                location ? tr("Copy the camera information (EXIF, IPTC) too?\n\n"
-                                              "This photo records where it was taken. The location "
-                                              "would be copied as well.")
-                                         : tr("Copy the camera information (EXIF, IPTC) too?"),
-                                QMessageBox::NoButton, this);
-                QPushButton *copy = ask.addButton(tr("Copy Metadata"), QMessageBox::AcceptRole);
-                ask.addButton(tr("Leave It Out"), QMessageBox::RejectRole);
-                ask.exec();
-                if (ask.clickedButton() == static_cast<QAbstractButton *>(copy)) {
-                    const QSize size = image.size();
-                    runFileOperation([source, target, size] { return copyMetadata(source, target, size); },
-                                     [this, title](const QString &problem) {
-                                         if (!problem.isEmpty())
-                                             QMessageBox::warning(this, title, problem);
-                                         else
-                                             notify(tr("Saved with metadata."), 6000);
-                                     });
+                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)) {
+        resume();
+        return;
+    }
+    // The copy has no camera information unless the user asks for it.
+    const QString format = QFileInfo(target).suffix().toLower();
+    const bool canHold = format == QLatin1String("jpg") || format == QLatin1String("jpeg")
+                         || format == QLatin1String("png") || format == QLatin1String("webp")
+                         || format == QLatin1String("tif") || format == QLatin1String("tiff");
+    const bool offerMetadata = !animated && canCopyMetadata() && canHold && QFileInfo::exists(source)
+                               && !FileOps::isSameFile(source, target);
+    withFullImage([this, target, source, animated, title, offerMetadata, resume](const QImage &image) {
+        if (image.isNull()) {
+            QMessageBox::warning(this, title, tr("The image is too large to export."));
+            resume();
+            return;
+        }
+        // Encoding and reading the metadata take their time: not on this thread. The slideshow
+        // stays still until the copy is written.
+        auto location = std::make_shared<bool>(false);
+        runFileOperation(
+            [image, target, source, offerMetadata, location] {
+                const QString error = FileOps::save(image, target);
+                if (error.isEmpty() && offerMetadata)
+                    *location = readExifSummary(source).hasGps;
+                return error;
+            },
+            [this, target, source, animated, title, offerMetadata, location, resume,
+             size = image.size()](const QString &error) {
+                if (!error.isEmpty()) {
+                    QMessageBox::warning(this, title, error);
+                    resume();
                     return;
                 }
-            }
-            notify(
-                animated ? tr("Saved the current frame only. Metadata is not copied.")
-                         : tr("Saved. Camera information (metadata) is not copied."),
-                6000);
-        }, region);
-    }
-    resume();
+                if (offerMetadata) {
+                    QMessageBox ask(QMessageBox::Question, title,
+                                    *location ? tr("Copy the camera information (EXIF, IPTC) too?\n\n"
+                                                   "This photo records where it was taken. The location "
+                                                   "would be copied as well.")
+                                              : tr("Copy the camera information (EXIF, IPTC) too?"),
+                                    QMessageBox::NoButton, this);
+                    QPushButton *copy = ask.addButton(tr("Copy Metadata"), QMessageBox::AcceptRole);
+                    ask.addButton(tr("Leave It Out"), QMessageBox::RejectRole);
+                    ask.exec();
+                    if (ask.clickedButton() == static_cast<QAbstractButton *>(copy)) {
+                        runFileOperation([source, target, size] { return copyMetadata(source, target, size); },
+                                         [this, title, resume](const QString &problem) {
+                                             if (!problem.isEmpty())
+                                                 QMessageBox::warning(this, title, problem);
+                                             else
+                                                 notify(tr("Saved with metadata."), 6000);
+                                             resume();
+                                         });
+                        return;
+                    }
+                }
+                notify(animated ? tr("Saved the current frame only. Metadata is not copied.")
+                                : tr("Saved. Camera information (metadata) is not copied."),
+                       6000);
+                resume();
+            });
+    }, region);
 }
 
 void MainWindow::print()
@@ -1646,6 +1696,17 @@ void MainWindow::findDuplicates(bool similar)
                 if (m_playlist.select(path))
                     showCurrent();
             });
+            connect(dialog, &DuplicatesDialog::trashRequested, this,
+                    [this, dialog = QPointer<DuplicatesDialog>(dialog)](const QStringList &paths) {
+                        if (m_fileBusy)
+                            return; // the dialog stays, with its ticks
+                        batchDelete(paths);
+                        if (!dialog)
+                            return;
+                        // batchDelete is busy once it goes ahead; a "No" leaves the dialog as it was.
+                        if (m_fileBusy)
+                            dialog->accept();
+                    });
             dialog->show();
         }, Qt::QueuedConnection);
     });
@@ -1739,27 +1800,31 @@ void MainWindow::about()
             .arg(QApplication::applicationVersion()));
 }
 
+bool MainWindow::handleFileOpen(QFileOpenEvent *event)
+{
+    const QString path = event->file();
+    if (path.isEmpty())
+        return false;
+    // The first of them is decoded while the rest of a selection arrives.
+    if (m_openedFromOutside.isEmpty() && QFileInfo(path).isFile())
+        m_pipeline.preload({path});
+    m_openedFromOutside << path;
+    m_openFromOutsideTimer.start();
+    return true;
+}
+
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
     // The mouse over the image brings up the controls.
     if (watched == m_view && event->type() == QEvent::MouseMove && m_controls)
         m_controls->pulse();
+    // The shortcut in the tip is the one in force now, also after it was changed in the preferences.
+    if (watched == m_pixelReadout && event->type() == QEvent::ToolTip)
+        m_pixelReadout->setToolTip(pixelReadoutTip());
     if (watched == m_pixelReadout && event->type() == QEvent::MouseButtonRelease
         && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
         copyPixel(-1);
         return true;
-    }
-    // Every window filters application events; only the target one acts.
-    if (event->type() == QEvent::FileOpen && target() == this) {
-        const QString path = static_cast<QFileOpenEvent *>(event)->file();
-        if (!path.isEmpty()) {
-            // The first of them is decoded while the rest of a selection arrives.
-            if (m_openedFromOutside.isEmpty() && QFileInfo(path).isFile())
-                m_pipeline.preload({path});
-            m_openedFromOutside << path;
-            m_openFromOutsideTimer.start();
-            return true;
-        }
     }
     return QMainWindow::eventFilter(watched, event);
 }
