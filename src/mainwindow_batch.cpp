@@ -110,10 +110,8 @@ void MainWindow::undoFileOperation()
         readShownRating(); // an undone rating changes no picture, so nothing else reads it
         if (!m_directory.isEmpty())
             scan(m_directory, QString());
-        else if (m_shownPath.isEmpty() || !QFileInfo::exists(m_shownPath))
-            showCurrent();
         else
-            showCurrent(); // restarts an animation that was released
+            showCurrent(); // also restarts an animation that was released
     });
 }
 
@@ -121,7 +119,7 @@ void MainWindow::undoFileOperation()
 
 void MainWindow::batchRename()
 {
-    const QStringList paths = selectedPaths();
+    QStringList paths = selectedPaths();
     if (paths.isEmpty() || m_fileBusy)
         return;
     const auto resume = holdStill();
@@ -145,6 +143,16 @@ void MainWindow::batchRename()
         return;
     }
     m_view->releaseFile();
+    {
+        // A file takes a name another one of the list has now only after that one moved.
+        QStringList orderedPaths, orderedNames;
+        for (int i : Batch::renameOrder(paths, names)) {
+            orderedPaths << paths.at(i);
+            orderedNames << names.at(i);
+        }
+        paths = orderedPaths;
+        names = orderedNames;
+    }
     auto renamed = std::make_shared<QList<QPair<QString, QString>>>(); // old, new
     m_fileBusy = true;
     runWithProgress(
@@ -344,7 +352,7 @@ void MainWindow::batchConvert()
 
 void MainWindow::shareResized()
 {
-    if (!canActOnShownImage())
+    if (!canActOnShownImage() || m_fileBusy)
         return;
     const QString path = m_shownPath;
     const auto resume = holdStill();
@@ -374,26 +382,37 @@ void MainWindow::shareResized()
     }
     const bool toClipboard = clicked == static_cast<QAbstractButton *>(clipboard);
     withFullImage([this, side, toClipboard, path, resume](const QImage &image) {
-        QImage small = image;
-        if (qMax(small.width(), small.height()) > side)
-            small = small.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        if (toClipboard) {
-            QApplication::clipboard()->setImage(small);
-            notify(tr("Copied a %1 × %2 image.").arg(small.width()).arg(small.height()),
-                                     4000);
-        } else {
+        QString target;
+        if (!toClipboard) {
             QString suggestion = FileOps::copySuggestion(path);
             const QFileInfo info(suggestion);
             suggestion = info.dir().filePath(info.completeBaseName() + QStringLiteral("-%1.jpg").arg(side));
-            const QString target = QFileDialog::getSaveFileName(this, tr("Save a Copy"), suggestion,
-                                                                tr("Images (*.jpg *.png *.webp)"));
-            if (!target.isEmpty()) {
-                const QString error = FileOps::save(small, target);
-                if (!error.isEmpty())
-                    QMessageBox::warning(this, tr("Save a Copy"), error);
+            target = QFileDialog::getSaveFileName(this, tr("Save a Copy"), suggestion,
+                                                  tr("Images (*.jpg *.png *.webp)"));
+            if (target.isEmpty()) {
+                resume();
+                return;
             }
         }
-        resume();
+        // Scaling and encoding take their time: not on this thread.
+        auto small = std::make_shared<QImage>();
+        runFileOperation(
+            [image, side, target, small] {
+                QImage scaled = image;
+                if (qMax(scaled.width(), scaled.height()) > side)
+                    scaled = scaled.scaled(side, side, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                *small = FileOps::withoutText(scaled);
+                return target.isEmpty() ? QString() : FileOps::save(scaled, target);
+            },
+            [this, toClipboard, small, resume](const QString &error) {
+                if (!error.isEmpty()) {
+                    QMessageBox::warning(this, tr("Save a Copy"), error);
+                } else if (toClipboard) {
+                    QApplication::clipboard()->setImage(*small);
+                    notify(tr("Copied a %1 × %2 image.").arg(small->width()).arg(small->height()), 4000);
+                }
+                resume();
+            });
     });
 }
 
@@ -436,26 +455,42 @@ void MainWindow::copyFileToClipboard()
     if (!canActOnShownFile())
         return;
     const QString path = m_shownPath;
-    if (path.isEmpty())
+    if (path.isEmpty() || m_fileBusy)
         return;
-    // The file is shared as it is, including where the photo was taken.
-    if (Settings::warnGps.value() && readExifSummary(path).hasGps) {
-        QMessageBox box(QMessageBox::Warning, tr("Location in This Photo"),
-                        tr("This photo records where it was taken. Whoever receives the file can "
-                           "see the location.\n\nTo share without it, use Tools > Resize for "
-                           "Sharing, which leaves out all metadata."),
-                        QMessageBox::NoButton, this);
-        auto *again = new QCheckBox(tr("Do not warn again"));
-        box.setCheckBox(again);
-        QPushButton *copy = box.addButton(tr("Copy Anyway"), QMessageBox::AcceptRole);
-        box.addButton(QMessageBox::Cancel);
-        box.exec();
-        if (box.clickedButton() != static_cast<QAbstractButton *>(copy))
-            return;
-        if (again->isChecked())
-            Settings::warnGps.set(false);
+    auto put = [path] {
+        auto *data = new QMimeData;
+        data->setUrls({QUrl::fromLocalFile(path)});
+        QApplication::clipboard()->setMimeData(data);
+    };
+    if (!Settings::warnGps.value()) {
+        put();
+        return;
     }
-    auto *data = new QMimeData;
-    data->setUrls({QUrl::fromLocalFile(path)});
-    QApplication::clipboard()->setMimeData(data);
+    // The file is shared as it is, including where the photo was taken; whether it says so is
+    // read off this thread.
+    auto location = std::make_shared<bool>(false);
+    runFileOperation(
+        [path, location] {
+            *location = readExifSummary(path).hasGps;
+            return QString();
+        },
+        [this, put, location](const QString &) {
+            if (*location) {
+                QMessageBox box(QMessageBox::Warning, tr("Location in This Photo"),
+                                tr("This photo records where it was taken. Whoever receives the file can "
+                                   "see the location.\n\nTo share without it, use Tools > Resize for "
+                                   "Sharing, which leaves out all metadata."),
+                                QMessageBox::NoButton, this);
+                auto *again = new QCheckBox(tr("Do not warn again"));
+                box.setCheckBox(again);
+                QPushButton *copy = box.addButton(tr("Copy Anyway"), QMessageBox::AcceptRole);
+                box.addButton(QMessageBox::Cancel);
+                box.exec();
+                if (box.clickedButton() != static_cast<QAbstractButton *>(copy))
+                    return;
+                if (again->isChecked())
+                    Settings::warnGps.set(false);
+            }
+            put();
+        });
 }
