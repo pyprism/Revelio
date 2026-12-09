@@ -295,6 +295,12 @@ FilterDialog::FilterDialog(const ImageFilter &current, bool subfolders, QWidget 
             return;
         QString key = name;
         key.replace(QLatin1Char('/'), QLatin1Char('-'));
+        if (QSettings().contains("searches/" + key)
+            && QMessageBox::question(this, tr("Save Search"),
+                                     tr("A search named \"%1\" exists. Replace it?").arg(key),
+                                     QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+                   != QMessageBox::Yes)
+            return;
         QSettings().setValue("searches/" + key, filter().toText());
         refresh();
     });
