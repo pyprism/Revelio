@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Ashutosh Das
 
 #include "mainwindow.h"
+#include "ratings.h"
 #include "settings.h"
 
 #include "clitool.h"
@@ -378,7 +379,13 @@ void MainWindow::createActions()
 
     // Edit
     command(edit, "copyImage", tr("&Copy Image"), {K(Qt::CTRL | Qt::Key_C)}, [this] {
-        withFullImage([](const QImage &image) { QApplication::clipboard()->setImage(image); });
+        // A region chosen with Shift + drag is what is copied, as in other image programs.
+        const QRect region = m_view->selection();
+        withFullImage([this, region](const QImage &image) {
+            QApplication::clipboard()->setImage(image);
+            if (!region.isEmpty())
+                notify(tr("Copied the selection, %1 × %2").arg(image.width()).arg(image.height()), 2500);
+        }, region);
     });
     command(edit, "copyFile", tr("Copy &File"), {}, [this] { copyFileToClipboard(); });
     command(edit, "copyPath", tr("Copy File &Path"), {K(Qt::CTRL | Qt::SHIFT | Qt::Key_C)}, [this] {
@@ -669,6 +676,7 @@ void MainWindow::createActions()
     createTabActions(file, go);
     createBrowseExtras(file, edit, view, go, favorites, tools);
     createBatchExtras(file, edit, tools);
+    createEditExtras(file, edit, view, tools);
 
     command(help, "shortcuts", tr("&Keyboard Shortcuts"), {K(Qt::Key_Question), K(Qt::Key_F1)},
             [this] { openShortcutSheet(); });
@@ -959,10 +967,15 @@ void MainWindow::reloadShownFile()
     const QFileInfo info(m_shownPath);
     if (m_shownPath.isEmpty() || !info.exists())
         return; // deletion is handled by the folder watch
-    if (info.lastModified() != m_shownModified || info.size() != m_shownSize)
+    const bool changed = info.lastModified() != m_shownModified || info.size() != m_shownSize;
+    if (changed && !Ratings::isOwnWrite(m_shownPath, info.lastModified(), info.size())) {
         showCurrent();
-    else
+    } else {
+        // A rating written into the file changes its metadata, not its picture.
+        m_shownModified = info.lastModified();
+        m_shownSize = info.size();
         m_watcher->setFile(m_shownPath); // watched again if it was replaced
+    }
 }
 
 void MainWindow::cancelPendingWork()
@@ -983,6 +996,7 @@ void MainWindow::showCurrent()
     if (path != m_shownPath && !m_shownPath.isEmpty())
         m_previousPath = m_shownPath;
     m_shownPath = path;
+    readShownRating();
     m_sizePath.clear(); // the size is read again for each showing
     m_informationSource.reset();
     watchShownFile();
@@ -1007,6 +1021,7 @@ void MainWindow::showEmpty(const QString &message)
     stopSlideshow();
     m_pipeline.cancel();
     m_shownPath.clear();
+    m_shownRating = 0;
     m_informationSource.reset();
     watchShownFile();
     m_view->clear(message);
@@ -1195,22 +1210,22 @@ void MainWindow::fillRecentMenu(QMenu *menu)
 
 // Decodes at full resolution off the GUI thread, then applies the view's
 // rotation and flips.
-void MainWindow::withFullImage(std::function<void(const QImage &)> use)
+void MainWindow::withFullImage(std::function<void(const QImage &)> use, const QRect &region)
 {
     // A pasted image has no file and is already complete.
     if (!canActOnShownImage())
         return;
     if (m_shownPath.isEmpty() || m_view->image().size() == m_view->imageSize()) {
-        use(m_view->renderedImage());
+        use(m_view->renderedImage(region));
         return;
     }
     const QString path = m_shownPath;
     const int page = m_view->page();
     QApplication::setOverrideCursor(Qt::BusyCursor);
-    m_decodePool.start([this, path, page, use] {
+    m_decodePool.start([this, path, page, use, region] {
         LoadResult result = ImageLoader::decode(path, QSize(), page, false);
         ImageLoader::attachDisplay(result); // shown as the rest is; used as the file is
-        QMetaObject::invokeMethod(this, [this, result, use] {
+        QMetaObject::invokeMethod(this, [this, result, use, region] {
             QApplication::restoreOverrideCursor();
             if (result.path != m_shownPath || !canActOnShownImage())
                 return;
@@ -1221,7 +1236,7 @@ void MainWindow::withFullImage(std::function<void(const QImage &)> use)
                 return;
             }
             m_view->replacePixels(result.image, result.display);
-            use(m_view->renderedImage());
+            use(m_view->renderedImage(region));
         }, Qt::QueuedConnection);
     });
 }
@@ -1278,6 +1293,7 @@ void MainWindow::runFileOperation(std::function<QString()> work,
     m_fileBusy = true;
     QApplication::setOverrideCursor(Qt::BusyCursor);
     m_filePool.start([this, work, done] {
+        Ratings::waitForWrites(); // a rating still being written goes to the file before it moves
         const QString error = work();
         QMetaObject::invokeMethod(this, [this, error, done] {
             QApplication::restoreOverrideCursor();
@@ -1365,7 +1381,7 @@ void MainWindow::copyOrMove(bool move)
                         });
                     else
                         pushUndo(tr("Copy"), [copy] {
-                            return QFile::moveToTrash(copy)
+                            return FileOps::moveToTrash(copy).isEmpty()
                                        ? QString()
                                        : QObject::tr("The copy could not be moved to the trash.");
                         });
@@ -1399,13 +1415,12 @@ void MainWindow::removeFile(bool permanently)
         return;
     }
     m_view->releaseFile(); // Windows cannot delete a file that is open
-    const QString failure = tr("Could not move the file to the trash.");
-    auto inTrash = std::make_shared<QString>();
+    auto inTrash = std::make_shared<FileOps::Trashed>();
     runFileOperation(
-        [path, permanently, failure, inTrash] {
+        [path, permanently, inTrash] {
             if (permanently)
                 return FileOps::permanentlyDelete(path);
-            return QFile::moveToTrash(path, inTrash.get()) ? QString() : failure;
+            return FileOps::moveToTrash(path, inTrash.get());
         },
         [this, path, resume, inTrash](const QString &error) {
             if (!error.isEmpty()) {
@@ -1414,16 +1429,9 @@ void MainWindow::removeFile(bool permanently)
                     showCurrent(); // restarts an animation that was released
             } else {
                 // The system says where the file went, so that it can be put back.
-                const QString kept = *inTrash;
-                if (!kept.isEmpty()) {
-                    pushUndo(tr("Move to Trash"), [kept, path] {
-                        if (QFileInfo::exists(path))
-                            return QObject::tr("%1 already exists.").arg(QDir::toNativeSeparators(path));
-                        return QFile::rename(kept, path)
-                                   ? QString()
-                                   : QObject::tr("The file could not be restored; look for it in the trash.");
-                    });
-                }
+                const FileOps::Trashed kept = *inTrash;
+                if (!kept.isEmpty() && !kept.first().second.isEmpty())
+                    pushUndo(tr("Move to Trash"), [kept] { return FileOps::restore(kept); });
                 forgetFile(path);
             }
             resume();
@@ -1459,7 +1467,7 @@ void MainWindow::showMap(const std::optional<std::pair<double, double>> &positio
         QDesktopServices::openUrl(QUrl(url));
 }
 
-void MainWindow::saveCopy()
+void MainWindow::saveCopy(const QRect &region)
 {
     if (!canActOnShownImage())
         return;
@@ -1469,19 +1477,20 @@ void MainWindow::saveCopy()
     if (!source.isEmpty())
         suggestion = FileOps::copySuggestion(source);
     const bool animated = m_view->isAnimated();
+    const QString title = region.isEmpty() ? tr("Save a Copy") : tr("Save Selection As");
     const QString target = QFileDialog::getSaveFileName(
-        this, tr("Save a Copy"), suggestion, tr("Images (*.png *.jpg *.jpeg *.bmp *.tiff *.webp)"));
+        this, title, suggestion, tr("Images (*.png *.jpg *.jpeg *.bmp *.tiff *.webp)"));
     const bool overwrites = !target.isEmpty() && FileOps::isSameFile(source, target);
     if (!target.isEmpty()
         && (!overwrites
             || QMessageBox::warning(this, tr("Revelio"),
                    tr("This overwrites the original file. Metadata will be lost. Continue?"),
                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)) {
-        withFullImage([this, target, source, animated](const QImage &image) {
+        withFullImage([this, target, source, animated, title](const QImage &image) {
             const QString error = image.isNull() ? tr("The image is too large to export.")
                                                  : FileOps::save(image, target);
             if (!error.isEmpty()) {
-                QMessageBox::warning(this, tr("Save a Copy"), error);
+                QMessageBox::warning(this, title, error);
                 return;
             }
             // The copy has no camera information unless the user asks for it.
@@ -1492,7 +1501,7 @@ void MainWindow::saveCopy()
             if (!animated && canCopyMetadata() && canHold && QFileInfo::exists(source)
                 && !FileOps::isSameFile(source, target)) {
                 const bool location = readExifSummary(source).hasGps;
-                QMessageBox ask(QMessageBox::Question, tr("Save a Copy"),
+                QMessageBox ask(QMessageBox::Question, title,
                                 location ? tr("Copy the camera information (EXIF, IPTC) too?\n\n"
                                               "This photo records where it was taken. The location "
                                               "would be copied as well.")
@@ -1504,9 +1513,9 @@ void MainWindow::saveCopy()
                 if (ask.clickedButton() == static_cast<QAbstractButton *>(copy)) {
                     const QSize size = image.size();
                     runFileOperation([source, target, size] { return copyMetadata(source, target, size); },
-                                     [this](const QString &problem) {
+                                     [this, title](const QString &problem) {
                                          if (!problem.isEmpty())
-                                             QMessageBox::warning(this, tr("Save a Copy"), problem);
+                                             QMessageBox::warning(this, title, problem);
                                          else
                                              notify(tr("Saved with metadata."), 6000);
                                      });
@@ -1517,7 +1526,7 @@ void MainWindow::saveCopy()
                 animated ? tr("Saved the current frame only. Metadata is not copied.")
                          : tr("Saved. Camera information (metadata) is not copied."),
                 6000);
-        });
+        }, region);
     }
     resume();
 }

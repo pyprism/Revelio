@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Ashutosh Das
 
 #include "dialogs.h"
+#include "fileops.h"
 #include "settings.h"
 
 #include "extraformats.h"
@@ -629,7 +630,7 @@ DuplicatesDialog::DuplicatesDialog(const Duplicates::Groups &groups, QWidget *pa
         QStringList failed;
         for (QTreeWidgetItem *item : std::as_const(ticked)) {
             const QString path = item->data(0, Qt::UserRole).toString();
-            if (QFile::moveToTrash(path))
+            if (FileOps::moveToTrash(path).isEmpty())
                 delete item;
             else
                 failed << QDir::toNativeSeparators(path);

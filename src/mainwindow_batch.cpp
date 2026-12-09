@@ -4,6 +4,7 @@
 // Several files at once, undo, and sharing helpers.
 
 #include "mainwindow.h"
+#include "ratings.h"
 #include "settings.h"
 
 #include "batch.h"
@@ -75,11 +76,18 @@ void MainWindow::createBatchExtras(QMenu *file, QMenu *edit, QMenu *tools)
 
 // ---------------------------------------------------------------- undo
 
-void MainWindow::pushUndo(const QString &text, std::function<QString()> undo)
+void MainWindow::pushUndo(const QString &text, std::function<QString()> undo, const QString &group)
 {
-    m_undo.append({text, std::move(undo)});
-    while (m_undo.size() > 20)
-        m_undo.removeFirst();
+    if (!group.isEmpty() && !m_undo.isEmpty() && m_undo.last().group == group)
+        return; // undoing the first of the run restores what was there before all of it
+    m_undo.append({text, std::move(undo), group});
+    // Ratings come by the dozen while sorting: the oldest of them goes first, so that a
+    // move to the trash can still be undone after rating twenty pictures.
+    while (m_undo.size() > 20) {
+        const auto rating = std::find_if(m_undo.begin(), m_undo.end() - 1,
+                                         [](const UndoStep &step) { return step.group.startsWith(QLatin1String("rating\n")); });
+        m_undo.erase(rating != m_undo.end() - 1 ? rating : m_undo.begin());
+    }
     m_undoAction->setEnabled(true);
     m_undoAction->setText(tr("&Undo %1").arg(text));
 }
@@ -99,6 +107,7 @@ void MainWindow::undoFileOperation()
         else
             notify(tr("Undone: %1").arg(step.text), 4000);
         m_pipeline.clearCache();
+        readShownRating(); // an undone rating changes no picture, so nothing else reads it
         if (!m_directory.isEmpty())
             scan(m_directory, QString());
         else if (m_shownPath.isEmpty() || !QFileInfo::exists(m_shownPath))
@@ -141,6 +150,7 @@ void MainWindow::batchRename()
     runWithProgress(
         this, &m_filePool, tr("Renaming…"), int(paths.size()),
         [paths, names, renamed](int i) -> QString {
+            Ratings::waitForWrites(); // a rating being written goes with the file
             QString target;
             const QString error = FileOps::rename(paths.at(i), names.at(i), &target);
             if (error.isEmpty() && !target.isEmpty())
@@ -195,6 +205,7 @@ void MainWindow::batchCopyMove(bool move)
     runWithProgress(
         this, &m_filePool, move ? tr("Moving…") : tr("Copying…"), int(paths.size()),
         [paths, folder, move, done](int i) -> QString {
+            Ratings::waitForWrites();
             QString target;
             const QString error = move ? FileOps::moveTo(paths.at(i), folder, &target)
                                        : FileOps::copyTo(paths.at(i), folder, &target);
@@ -218,7 +229,7 @@ void MainWindow::batchCopyMove(bool move)
                         QString error;
                         if (move)
                             error = FileOps::moveTo(it->second, QFileInfo(it->first).absolutePath());
-                        else if (!QFile::moveToTrash(it->second))
+                        else if (!FileOps::moveToTrash(it->second).isEmpty())
                             error = QObject::tr("A copy could not be moved to the trash.");
                         if (!error.isEmpty() && failure.isEmpty())
                             failure = error;
@@ -232,57 +243,47 @@ void MainWindow::batchCopyMove(bool move)
         &m_cancelTools);
 }
 
-void MainWindow::batchDelete()
+void MainWindow::batchDelete(const QStringList &given, const QString &question)
 {
-    const QStringList paths = selectedPaths();
+    const QStringList paths = given.isEmpty() ? selectedPaths() : given;
     if (paths.isEmpty() || m_fileBusy)
         return;
     const auto resume = holdStill();
     if (QMessageBox::question(this, tr("Revelio"),
-                              tr("Move %n file(s) to the trash?", nullptr, int(paths.size())),
+                              question.isEmpty() ? tr("Move %n file(s) to the trash?", nullptr, int(paths.size()))
+                                                 : question,
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
         != QMessageBox::Yes) {
         resume();
         return;
     }
     m_view->releaseFile();
-    auto trashed = std::make_shared<QList<QPair<QString, QString>>>(); // original, in trash
+    // The files, then their sidecars: where each went (original, in trash).
+    auto trashed = std::make_shared<FileOps::Trashed>();
+    auto removed = std::make_shared<QStringList>();
     m_fileBusy = true;
     runWithProgress(
         this, &m_filePool, tr("Moving to the trash…"), int(paths.size()),
-        [paths, trashed](int i) -> QString {
-            QString inTrash;
-            if (!QFile::moveToTrash(paths.at(i), &inTrash))
-                return QObject::tr("%1 could not be moved to the trash.")
-                    .arg(QDir::toNativeSeparators(paths.at(i)));
-            trashed->append({paths.at(i), inTrash});
+        [paths, trashed, removed](int i) -> QString {
+            Ratings::waitForWrites();
+            FileOps::Trashed kept;
+            const QString error = FileOps::moveToTrash(paths.at(i), &kept);
+            if (!error.isEmpty())
+                return error;
+            trashed->append(kept);
+            removed->append(paths.at(i));
             return {};
         },
-        [this, trashed, resume](int, const QStringList &errors, bool) {
+        [this, trashed, removed, resume](int, const QStringList &errors, bool) {
             m_fileBusy = false;
-            for (const auto &entry : std::as_const(*trashed))
-                m_playlist.remove(entry.first);
+            for (const QString &path : std::as_const(*removed))
+                m_playlist.remove(path);
             if (!errors.isEmpty())
                 QMessageBox::warning(this, tr("Revelio"), errors.first());
             // The system tells where the file went, which makes undo possible.
-            QList<QPair<QString, QString>> restorable;
-            for (const auto &entry : std::as_const(*trashed)) {
-                if (!entry.second.isEmpty())
-                    restorable.append(entry);
-            }
-            if (!restorable.isEmpty()) {
-                pushUndo(tr("Move to Trash"), [restorable] {
-                    QString failure;
-                    for (const auto &entry : restorable) {
-                        if (QFileInfo::exists(entry.first))
-                            failure = QObject::tr("%1 already exists.")
-                                          .arg(QDir::toNativeSeparators(entry.first));
-                        else if (!QFile::rename(entry.second, entry.first) && failure.isEmpty())
-                            failure = QObject::tr("%1 could not be restored; look for it in the trash.")
-                                          .arg(QDir::toNativeSeparators(entry.first));
-                    }
-                    return failure;
-                });
+            if (!trashed->isEmpty()) {
+                const FileOps::Trashed restorable = *trashed;
+                pushUndo(tr("Move to Trash"), [restorable] { return FileOps::restore(restorable); });
             }
             showCurrent();
             resume();

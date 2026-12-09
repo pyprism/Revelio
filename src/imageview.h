@@ -44,7 +44,9 @@ public:
     int page() const { return m_page; }
     int pageCount() const { return m_pageCount; }
     void releaseFile(); // stops animation so the file is no longer open
-    QImage renderedImage() const; // visible pixels with rotation and flips applied
+    // Visible pixels with rotation and flips applied; only `region` of the picture (in
+    // its own full-size pixels, before turning) if one is given.
+    QImage renderedImage(const QRect &region = {}) const;
     QSize imageSize() const;
     double zoom() const; // 1.0 = one image pixel per screen pixel
     Fit fitMode() const { return m_fit; }

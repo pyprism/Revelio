@@ -130,6 +130,9 @@ public:
     {
         QString text;
         std::function<QString()> undo; // returns an error, or an empty string
+        // Steps of one group in a row are one step, undone to before the first: rating
+        // the same file again and again is undone at once.
+        QString group;
     };
 
 protected:
@@ -213,12 +216,26 @@ private:
     void importSettings();
     void showFormats();
     void applyMemoryMode();
-    void pushUndo(const QString &text, std::function<QString()> undo);
+    void pushUndo(const QString &text, std::function<QString()> undo, const QString &group = {});
+    // Ratings, turning files and saving a selection (mainwindow_edit.cpp).
+    void createEditExtras(QMenu *file, QMenu *edit, QMenu *view, QMenu *tools);
+    // The files a command for "this picture" acts on: the File List's selection when the
+    // shown file is part of it, otherwise the shown file alone. A selection left behind
+    // while browsing is never acted on by surprise.
+    QStringList shownOrSelected() const;
+    void rate(int rating);
+    void readShownRating();
+    void rotateFiles(int turns);
+    void trashRejected();
+    void saveSelection();
+    // Files changed in place by Revelio: cached pictures and facts are made again.
+    void filesEdited(const QStringList &paths);
     void undoFileOperation();
     void editExternally();
     void batchRename();
     void batchCopyMove(bool move);
-    void batchDelete();
+    // These files, or else the selected ones; `question` asks before they go.
+    void batchDelete(const QStringList &given = {}, const QString &question = {});
     void batchConvert();
     void shareResized();
     void compareOverlay();
@@ -254,7 +271,9 @@ private:
     void openFolderDialog();
     void addRecent(const QString &path);
     void fillRecentMenu(QMenu *menu);
-    void withFullImage(std::function<void(const QImage &)> use);
+    // The shown picture at full resolution as shown (turned, flipped); only `region`
+    // of it, in the picture's own pixels, if one is given.
+    void withFullImage(std::function<void(const QImage &)> use, const QRect &region = {});
     void renameFile();
     void copyOrMove(bool move);
     void removeFile(bool permanently);
@@ -267,7 +286,7 @@ private:
     // Runs a file operation off the interface thread. Only one at a time.
     void runFileOperation(std::function<QString()> work, std::function<void(const QString &)> done);
     void forgetFile(const QString &path);
-    void saveCopy();
+    void saveCopy(const QRect &region = {});
     void findCommand();
     void openMap();
     void showMap(const std::optional<std::pair<double, double>> &position);
@@ -304,6 +323,7 @@ private:
     ScanOptions m_options;
     QString m_directory; // folder being browsed; empty for an explicit file list
     QString m_shownPath;
+    int m_shownRating = 0; // of m_shownPath, as last read or written
     ImagePipeline m_pipeline{m_view, &m_playlist, [this] { return m_shownPath; }};
     // The shown picture, until the Information panel has asked for its properties.
     std::optional<LoadResult> m_informationSource;

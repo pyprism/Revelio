@@ -14,6 +14,8 @@
 struct ImageFilter
 {
     enum class Shape { Any, Landscape, Portrait, Square };
+    // By star rating (Ratings::read). Stored by number in saved searches: only add.
+    enum class Rating { Any, AtLeast1, AtLeast2, AtLeast3, AtLeast4, AtLeast5, Unrated, Rejected, NotRejected };
 
     QString name;               // part of the file name
     QStringList extensions;     // lower case, without the dot
@@ -24,9 +26,11 @@ struct ImageFilter
     Shape shape = Shape::Any;
     qint64 minBytes = 0, maxBytes = 0;
     QString camera;             // part of the make and model
+    Rating rating = Rating::Any;
 
     bool isEmpty() const;
     bool matches(const QString &path) const;
+    static bool matchesRating(Rating rule, int stars);
     QString describe() const;   // one line, for the status bar and tooltips
     QString toText() const;     // for saved searches
     static ImageFilter fromText(const QString &text);

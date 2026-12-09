@@ -284,7 +284,7 @@ QTransform ImageView::imageTransform() const
     return t;
 }
 
-QImage ImageView::renderedImage() const
+QImage ImageView::renderedImage(const QRect &region) const
 {
     if (!hasImage())
         return {};
@@ -299,6 +299,19 @@ QImage ImageView::renderedImage() const
         source.fill(Qt::transparent);
         QPainter painter(&source);
         m_svg->render(&painter);
+    }
+    if (!region.isEmpty()) {
+        // The region is in full-size pixels; the pixels held may be fewer.
+        const QSize full = imageSize();
+        if (full.isEmpty())
+            return {};
+        const double sx = double(source.width()) / full.width(), sy = double(source.height()) / full.height();
+        const QRect scaled = QRectF(region.x() * sx, region.y() * sy, region.width() * sx, region.height() * sy)
+                                 .toAlignedRect()
+                                 .intersected(source.rect());
+        if (scaled.isEmpty())
+            return {};
+        source = source.copy(scaled);
     }
     if (!isTransformed())
         return source;

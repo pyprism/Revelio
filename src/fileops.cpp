@@ -3,6 +3,10 @@
 
 #include "fileops.h"
 
+#include "filefacts.h"
+#include "ratings.h"
+#include "xmp.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -10,6 +14,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImageWriter>
+#include <QMutex>
 #include <QPageLayout>
 #include <QPageSize>
 #include <QPainter>
@@ -18,6 +23,12 @@
 #include <QProcess>
 #include <QSaveFile>
 #include <QUrl>
+
+#ifdef Q_OS_MACOS
+#include <sys/attr.h>
+#include <sys/xattr.h>
+#include <unistd.h>
+#endif
 
 #ifdef Q_OS_LINUX
 #include <QDBusConnection>
@@ -75,6 +86,94 @@ void restoreAttributes(const QString &path, const QDateTime &modified, QFileDevi
     if ((file.permissions() & ~user) != own)
         file.setPermissions(own);
 }
+
+// What the file system knows of a file beyond its bytes and dates, which replacing the
+// file would lose: on a Mac its creation date (a sort key) and its extended attributes
+// (Finder tags and comments, where it was downloaded from). Elsewhere nothing is kept:
+// Windows keeps the creation date of a file replaced under its own name by itself.
+struct Identity
+{
+#ifdef Q_OS_MACOS
+    timespec created{};
+    bool hasCreated = false;
+    QList<QPair<QByteArray, QByteArray>> attributes;
+#endif
+};
+
+Identity identityOf(const QString &path)
+{
+    Identity identity;
+#ifdef Q_OS_MACOS
+    const QByteArray name = QFile::encodeName(path);
+    attrlist request{};
+    request.bitmapcount = ATTR_BIT_MAP_COUNT;
+    request.commonattr = ATTR_CMN_CRTIME;
+    struct
+    {
+        u_int32_t length;
+        timespec created;
+    } __attribute__((aligned(4), packed)) reply{};
+    if (getattrlist(name.constData(), &request, &reply, sizeof reply, 0) == 0) {
+        identity.created = reply.created;
+        identity.hasCreated = true;
+    }
+    const ssize_t length = listxattr(name.constData(), nullptr, 0, 0);
+    if (length > 0) {
+        QByteArray names(length, '\0');
+        if (listxattr(name.constData(), names.data(), size_t(length), 0) == length) {
+            for (const QByteArray &attribute : names.split('\0')) {
+                if (attribute.isEmpty())
+                    continue;
+                const ssize_t size = getxattr(name.constData(), attribute.constData(), nullptr, 0, 0, 0);
+                if (size < 0)
+                    continue;
+                QByteArray value(size, '\0');
+                if (getxattr(name.constData(), attribute.constData(), value.data(), size_t(size), 0, 0) == size)
+                    identity.attributes.append({attribute, value});
+            }
+        }
+    }
+#else
+    Q_UNUSED(path)
+#endif
+    return identity;
+}
+
+void restoreIdentity(const QString &path, const Identity &identity)
+{
+#ifdef Q_OS_MACOS
+    const QByteArray name = QFile::encodeName(path);
+    for (const auto &[attribute, value] : identity.attributes)
+        setxattr(name.constData(), attribute.constData(), value.constData(), size_t(value.size()), 0, 0);
+    if (identity.hasCreated) {
+        attrlist request{};
+        request.bitmapcount = ATTR_BIT_MAP_COUNT;
+        request.commonattr = ATTR_CMN_CRTIME;
+        timespec created = identity.created;
+        setattrlist(name.constData(), &request, &created, sizeof created, 0);
+    }
+#else
+    Q_UNUSED(path) Q_UNUSED(identity)
+#endif
+}
+
+// Takes a file's sidecars along to its new name. One whose new name is taken stays
+// where it is: it may belong to another file.
+void carryCompanions(const QStringList &companions, const QString &from, const QString &to, bool copy)
+{
+    for (const QString &companion : companions) {
+        const QString target = Ratings::companionTarget(companion, from, to);
+        if (target.isEmpty() || target == companion)
+            continue;
+        const bool caseOnly = target.compare(companion, Qt::CaseInsensitive) == 0;
+        if (!caseOnly && QFileInfo::exists(target))
+            continue;
+        if (copy)
+            QFile::copy(companion, target);
+        else
+            QFile::rename(companion, target);
+    }
+}
 }
 
 QString FileOps::rename(const QString &path, const QString &newName, QString *newPath)
@@ -89,8 +188,10 @@ QString FileOps::rename(const QString &path, const QString &newName, QString *ne
     const bool caseOnly = target.compare(path, Qt::CaseInsensitive) == 0;
     if (!caseOnly && QFileInfo::exists(target))
         return tr("A file with that name already exists.");
+    const QStringList companions = Ratings::companions(path);
     if (!QFile::rename(path, target))
         return whyFailed(tr("Rename"), path, QFileInfo(path).absolutePath(), true);
+    carryCompanions(companions, path, target, false);
     if (newPath)
         *newPath = target;
     return {};
@@ -115,6 +216,7 @@ QString FileOps::copyTo(const QString &path, const QString &directory, QString *
     if (!QFile::copy(path, target))
         return whyFailed(tr("Copy"), path, directory);
     restoreAttributes(target, modified, permissions);
+    carryCompanions(Ratings::companions(path), path, target, true);
     if (newPath)
         *newPath = target;
     return {};
@@ -129,9 +231,11 @@ QString FileOps::moveTo(const QString &path, const QString &directory, QString *
     const QFileDevice::Permissions permissions = QFile::permissions(path);
     // QFile::rename falls back to copy and delete across volumes, and with some
     // versions of Qt the new file then has a new date.
+    const QStringList companions = Ratings::companions(path);
     if (!QFile::rename(path, target))
         return whyFailed(tr("Move"), path, directory, true);
     restoreAttributes(target, modified, permissions);
+    carryCompanions(companions, path, target, false);
     if (newPath)
         *newPath = target;
     return {};
@@ -164,7 +268,167 @@ QString FileOps::save(const QImage &image, const QString &destination)
 
 QString FileOps::permanentlyDelete(const QString &path)
 {
-    return QFile::remove(path) ? QString() : whyFailed(tr("Delete"), path, {}, true);
+    const QStringList companions = Ratings::companions(path);
+    if (!QFile::remove(path))
+        return whyFailed(tr("Delete"), path, {}, true);
+    for (const QString &companion : companions)
+        QFile::remove(companion);
+    return {};
+}
+
+QString FileOps::moveToTrash(const QString &path, Trashed *kept)
+{
+    const QStringList companions = Ratings::companions(path);
+    QString inTrash;
+    if (!QFile::moveToTrash(path, &inTrash))
+        return tr("%1 could not be moved to the trash.").arg(QDir::toNativeSeparators(path));
+    if (kept)
+        kept->append({path, inTrash});
+    for (const QString &companion : companions) {
+        QString where;
+        if (QFile::moveToTrash(companion, &where) && kept)
+            kept->append({companion, where});
+    }
+    return {};
+}
+
+QString FileOps::restore(const Trashed &kept)
+{
+    QString failure;
+    // Sidecars follow their file in the list; one whose file stays in the trash stays
+    // too, or it would give its rating to whatever now has that name.
+    bool fileBack = false;
+    for (const auto &[original, inTrash] : kept) {
+        const bool sidecar = original.endsWith(QStringLiteral(".xmp"), Qt::CaseInsensitive);
+        if (sidecar && !fileBack)
+            continue;
+        bool back = false;
+        if (inTrash.isEmpty()) {
+            // The system did not say where it went.
+        } else if (QFileInfo::exists(original)) {
+            if (failure.isEmpty())
+                failure = tr("%1 already exists.").arg(QDir::toNativeSeparators(original));
+        } else if (QFile::rename(inTrash, original)) {
+            back = true;
+        } else if (failure.isEmpty()) {
+            failure = tr("%1 could not be restored; look for it in the trash.")
+                          .arg(QDir::toNativeSeparators(original));
+        }
+        if (!sidecar)
+            fileBack = back;
+    }
+    return failure;
+}
+
+QString FileOps::rotate(const QString &path, int turns)
+{
+    if (!Ratings::embeds(path))
+        return tr("Only JPEG files can be turned without saving the picture again. "
+                  "Turn the view and use Save a Copy instead.\n%1").arg(QDir::toNativeSeparators(path));
+    const QString error = update(
+        path,
+        [turns](const QByteArray &before, QString *error) -> QByteArray {
+            if (!Xmp::Jpeg::isJpeg(before) || Xmp::Jpeg::imageDataStart(before) < 0) {
+                *error = tr("This is not a JPEG file that can be read, so it was left as it is.");
+                return {};
+            }
+            const int orientation = Xmp::turned(Xmp::Jpeg::orientation(before), turns);
+            QByteArray after = Xmp::Jpeg::withOrientation(before, orientation);
+            if (after.isEmpty()) {
+                *error = tr("The file's EXIF data could not be changed, so it was left as it is.");
+                return {};
+            }
+            const QByteArray packet = Xmp::Jpeg::packet(after);
+            if (!packet.isEmpty()) {
+                const std::optional<QByteArray> turned = Xmp::withOrientation(packet, orientation);
+                if (turned && *turned != packet)
+                    after = Xmp::Jpeg::withPacket(after, *turned);
+            }
+            if (after.isEmpty() || !Xmp::Jpeg::samePicture(before, after)
+                || Xmp::Jpeg::orientation(after) != orientation) {
+                *error = tr("The file could not be turned safely, so it was left as it is.");
+                return {};
+            }
+            return after;
+        },
+        false);
+    if (error.isEmpty())
+        FileFacts::forget(path); // its upright size changed, perhaps not its length
+    return error;
+}
+
+QString FileOps::update(const QString &path,
+                        const std::function<QByteArray(const QByteArray &, QString *)> &change,
+                        bool keepDate)
+{
+    constexpr qint64 kLargest = qint64(1) << 30; // read whole; a picture file is far smaller
+    // One change at a time, from any thread: each reads the whole file and writes it back,
+    // so two at once (a rating and a turn) would lose one of them.
+    static QMutex changing;
+    const QMutexLocker locker(&changing);
+    const QFileInfo link(path);
+    const QString target = link.canonicalFilePath(); // the file a link leads to
+    const QString shown = QDir::toNativeSeparators(path);
+    if (!link.isFile() || target.isEmpty())
+        return tr("The file no longer exists.\n%1").arg(shown);
+    const QFileInfo info(target);
+    if (!info.isWritable())
+        return tr("The file is read-only, so it was left as it is.\n%1").arg(shown);
+    if (info.size() > kLargest)
+        return tr("The file is too large to change.\n%1").arg(shown);
+    QFile in(target);
+    if (!in.open(QIODevice::ReadOnly))
+        return whyFailed(tr("Saving"), target);
+    const QByteArray before = in.readAll();
+    in.close();
+    if (before.size() != info.size())
+        return tr("The file could not be read in full, so it was left as it is.\n%1").arg(shown);
+
+    QString error;
+    const QByteArray after = change(before, &error);
+    if (!error.isEmpty())
+        return error;
+    if (after.isEmpty() || after == before)
+        return {};
+
+    const QDateTime modified = info.lastModified();
+    const QFileDevice::Permissions permissions = QFile::permissions(target);
+    if (after.size() == before.size()) {
+        // Only the bytes that differ: usually a few inside the metadata.
+        qsizetype first = 0, last = after.size() - 1;
+        while (before.at(first) == after.at(first))
+            ++first;
+        while (before.at(last) == after.at(last))
+            --last;
+        QFile out(target);
+        if (!out.open(QIODevice::ReadWrite))
+            return whyFailed(tr("Saving"), target);
+        const qint64 length = last - first + 1;
+        if (!out.seek(first) || out.write(after.constData() + first, length) != length || !out.flush())
+            return tr("Saving failed: %1\n%2").arg(out.errorString(), shown);
+        out.close();
+    } else {
+        // A new file takes the old one's place in one step, so that a failure leaves the
+        // old one whole; what the file system knew of the old one is given to it.
+        const Identity identity = identityOf(target);
+        QSaveFile out(target);
+        if (!out.open(QIODevice::WriteOnly))
+            return whyFailed(tr("Saving"), target, info.absolutePath(), true, out.errorString());
+        if (out.write(after) != after.size() || !out.commit())
+            return tr("Saving failed: %1\n%2").arg(out.errorString(), shown);
+        restoreIdentity(target, identity);
+        if ((QFile::permissions(target) & ~(QFileDevice::ReadUser | QFileDevice::WriteUser | QFileDevice::ExeUser))
+            != (permissions & ~(QFileDevice::ReadUser | QFileDevice::WriteUser | QFileDevice::ExeUser)))
+            QFile::setPermissions(target, permissions);
+    }
+    if (keepDate) {
+        QFile file(target);
+        if (file.open(QIODevice::ReadWrite)) {
+            file.setFileTime(modified, QFileDevice::FileModificationTime);
+            file.close();
+        }
+    }
+    return {};
 }
 
 void FileOps::showInFileManager(const QString &path)
