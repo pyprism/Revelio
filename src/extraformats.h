@@ -51,6 +51,8 @@ QImage rawPreview(const QString &path, QString *error);
 // Parts that other files provide, depending on the platform and the build.
 QImage readWithSystem(const QString &path, const QSize &bound, QSize *fullSize, QString *error);
 QStringList systemSuffixes();
+// Upright size from the system's reading of the header alone, or an invalid size.
+QSize systemSize(const QString &path);
 QImage readWithLibraries(const QString &path, QString *error);
 QStringList librarySuffixes();
 
