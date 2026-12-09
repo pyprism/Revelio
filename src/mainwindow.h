@@ -37,6 +37,7 @@ class StartScreen;
 class Toast;
 class QAction;
 class QDockWidget;
+class QFileOpenEvent;
 class QJsonObject;
 class QLabel;
 class QListWidgetItem;
@@ -77,6 +78,11 @@ public:
     // The window that files from outside (another instance, "Open With")
     // belong to: the last one used that is still visible.
     static MainWindow *target();
+    // For a moment after launch the start screen stays away: a file the system opens with the
+    // program (macOS) arrives after the window is up, and the start screen would flash first.
+    void holdStartScreen(std::chrono::milliseconds time);
+    // A file the system asks to open (macOS "Open With"): collected for a moment, then opened.
+    bool handleFileOpen(QFileOpenEvent *event);
     static QList<MainWindow *> all(); // most recently used first
     // Sets the color vision display from the settings, for every window (and for decodes
     // started before any window exists).
@@ -137,6 +143,7 @@ public:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    QString pixelReadoutTip() const;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
     void dragLeaveEvent(QDragLeaveEvent *event) override;
@@ -196,6 +203,7 @@ private:
     void copyPixel(int format);
     void copyColorText(int format); // the color last read, without reading the file
     void installCommandLineTool();
+    void checkForUpdates();
     void createViewExtras(QMenu *view, QMenu *animation);
     // Color vision (mainwindow_colorvision.cpp).
     void createColorVisionMenu(QMenu *view);
@@ -334,6 +342,7 @@ private:
     void startSlideshowWhenReady();
     // Finder sends one "open" event per file; those arriving together open together.
     QStringList m_openedFromOutside;
+    bool m_gathering = false; // the files being opened are an Explorer selection still arriving
     QTimer m_openFromOutsideTimer;
     FileWatcher *m_watcher;
     QDateTime m_watchedFolderModified; // of the folder whose watch was last asked for
@@ -362,6 +371,7 @@ private:
     bool m_switchingTabs = false;
     QNetworkAccessManager *m_network = nullptr;
     QPointer<QNetworkReply> m_download;
+    QPointer<QNetworkReply> m_updateCheck;
     std::unique_ptr<QTemporaryDir> m_downloads;
     bool m_lowMemory = false;
     bool m_powerSaving = false;
@@ -376,6 +386,7 @@ private:
     ControlBar *m_controls = nullptr;
     Toast *m_toast = nullptr;
     StartScreen *m_start = nullptr;
+    bool m_startHeld = false;
     CommandPalette *m_palette = nullptr;
     ShortcutSheet *m_sheet = nullptr;
     QLabel *m_fileInfo = nullptr;
@@ -403,12 +414,15 @@ private:
     QString m_sizePath;          // the file whose size is in m_shownFileSize
     qint64 m_shownFileSize = 0;
     QSet<QString> m_thumbsPending;
+    bool m_thumbFullPass = true; // the list was rebuilt: any row may hold a picture
+    int m_thumbFirst = 0, m_thumbLast = 0; // rows that were in range at the last request
     QTimer m_thumbTimer;
     void setFileListGrid(bool grid);
     QAction *m_shuffle = nullptr;
     QAction *m_correctColors = nullptr;
     QAction *m_highlightUnderPointer = nullptr;
     QList<QAction *> m_strengthActions;
+    QAction *m_strengthCustom = nullptr;
     QList<QAction *> m_highlightActions;
     QList<QAction *> m_simulateActions; // none, protan, deutan, tritan
     QAction *m_patternsAction = nullptr;
