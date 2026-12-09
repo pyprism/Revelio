@@ -8,8 +8,10 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QThreadPool>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -28,8 +30,12 @@ QImage buildContactSheet(const QList<QImage> &images, const QStringList &caption
     const int captionHeight = labels ? 18 : 0;
     const int rows = (images.size() + columns - 1) / columns;
     // Shrink the cells rather than build something enormous.
+    // Not more than a side's worth either way, and not more than about 200 MB of pixels.
+    constexpr qint64 kMaxPixels = 50LL * 1000 * 1000;
     while (cell > 32 && (columns * (cell + kGap) + kGap > kMaxSide
-                         || rows * (cell + captionHeight + kGap) + kGap > kMaxSide))
+                         || rows * (cell + captionHeight + kGap) + kGap > kMaxSide
+                         || qint64(columns * (cell + kGap) + kGap) * (rows * (cell + captionHeight + kGap) + kGap)
+                                > kMaxPixels))
         cell = cell * 9 / 10;
 
     QImage sheet(columns * (cell + kGap) + kGap, rows * (cell + captionHeight + kGap) + kGap,
@@ -73,13 +79,30 @@ PreviewDialog::PreviewDialog(const QString &title, const QImage &image, QWidget 
     scroll->setWidget(label);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     auto *save = buttons->addButton(tr("Save As…"), QDialogButtonBox::ActionRole);
+    save->setObjectName(QStringLiteral("saveSheet"));
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(save, &QPushButton::clicked, this, [this, image] {
+    connect(save, &QPushButton::clicked, this, [this, image, save] {
         const QString target = QFileDialog::getSaveFileName(this, tr("Save As"),
                                                             QStringLiteral("contact-sheet.png"),
                                                             tr("Images (*.png *.jpg)"));
-        if (!target.isEmpty() && !image.save(target))
-            QMessageBox::warning(this, windowTitle(), tr("The picture could not be saved."));
+        if (target.isEmpty())
+            return;
+        // Encoding a large sheet takes a while: not on this thread.
+        save->setEnabled(false);
+        QPointer<PreviewDialog> self(this);
+        QThreadPool::globalInstance()->start([self, image, target] {
+            const bool ok = image.save(target);
+            if (!self)
+                return;
+            QMetaObject::invokeMethod(self.data(), [self, ok] {
+                if (!self)
+                    return;
+                if (QPushButton *button = self->findChild<QPushButton *>(QStringLiteral("saveSheet")))
+                    button->setEnabled(true);
+                if (!ok)
+                    QMessageBox::warning(self, self->windowTitle(), tr("The picture could not be saved."));
+            }, Qt::QueuedConnection);
+        });
     });
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(scroll);
