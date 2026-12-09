@@ -30,6 +30,7 @@ qt_add_library(revelio_core STATIC
     src/fileops.cpp src/fileops.h
     src/filewatcher.cpp src/filewatcher.h
     src/tools.cpp src/tools.h
+    src/updatecheck.cpp src/updatecheck.h
     src/xmp.cpp src/xmp.h
     src/imagefilter.cpp src/imagefilter.h
     src/imageloader.cpp src/imageloader.h
