@@ -17,6 +17,10 @@ QString expandName(const QString &pattern, const QFileInfo &file, int position);
 // Looks for an empty or colliding target name; returns a message or an empty string.
 QString checkNames(const QStringList &paths, const QStringList &newNames);
 
+// The order to rename in, as indexes: a file whose new name is the name of another file
+// of the list goes after that file has moved away. Empty if the names go round in a circle.
+QList<int> renameOrder(const QStringList &paths, const QStringList &newNames);
+
 struct ConvertOptions
 {
     QString format;           // "jpg", "png", "webp", ... or empty to keep each file's own
