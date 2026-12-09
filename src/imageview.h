@@ -210,6 +210,7 @@ private:
     bool m_hovering = false;
     bool m_clipping = false;
     QImage m_clipMask;
+    bool m_clipPending = false; // a mask is being made
     bool m_transitions = false;
     QPixmap m_fadeFrom;
     QVariantAnimation *m_fade = nullptr;
