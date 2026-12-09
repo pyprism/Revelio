@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QColorSpace>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -241,8 +242,25 @@ QString FileOps::moveTo(const QString &path, const QString &directory, QString *
     return {};
 }
 
-QString FileOps::save(const QImage &image, const QString &destination)
+QImage FileOps::withoutText(const QImage &image)
 {
+    if (image.isNull() || image.textKeys().isEmpty())
+        return image;
+    // A view of the same pixels that holds on to them; QImage has no way to drop a key.
+    auto *keep = new QImage(image);
+    QImage clean(keep->constBits(), keep->width(), keep->height(), int(keep->bytesPerLine()), keep->format(),
+                 [](void *info) { delete static_cast<QImage *>(info); }, keep);
+    clean.setColorTable(keep->colorTable());
+    clean.setColorSpace(keep->colorSpace());
+    clean.setDevicePixelRatio(keep->devicePixelRatio());
+    clean.setDotsPerMeterX(keep->dotsPerMeterX());
+    clean.setDotsPerMeterY(keep->dotsPerMeterY());
+    return clean;
+}
+
+QString FileOps::save(const QImage &source, const QString &destination)
+{
+    const QImage image = withoutText(source);
     QByteArray format = QFileInfo(destination).suffix().toLower().toLatin1();
     if (format.isEmpty() || !QImageWriter::supportedImageFormats().contains(format))
         return tr("Cannot write that file format.");
