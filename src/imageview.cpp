@@ -62,11 +62,11 @@ ImageView::ImageView(QWidget *parent)
     m_hbar->setAccessibleName(tr("Horizontal scroll bar"));
     m_vbar->setAccessibleName(tr("Vertical scroll bar"));
     // A scroll bar value is the distance of the image's left (top) edge to the
-    // widget's left (top) edge, so the pan is half the range minus the value.
+    // widget's left (top) edge, so the pan is half the overflow minus the value.
     connect(m_hbar, &QScrollBar::valueChanged, this, [this](int value) {
         if (m_syncingBars)
             return;
-        m_pan.setX((m_hbar->maximum()) / 2.0 - value);
+        m_pan.setX(panLimits().extraX - value);
         clampPan();
         update();
         emit zoomChanged();
@@ -74,7 +74,7 @@ ImageView::ImageView(QWidget *parent)
     connect(m_vbar, &QScrollBar::valueChanged, this, [this](int value) {
         if (m_syncingBars)
             return;
-        m_pan.setY((m_vbar->maximum()) / 2.0 - value);
+        m_pan.setY(panLimits().extraY - value);
         clampPan();
         update();
         emit zoomChanged();
@@ -412,13 +412,35 @@ void ImageView::setZoomPercent(double percent)
     setZoom(percent / 100.0, center());
 }
 
+ImageView::PanLimits ImageView::panLimits() const
+{
+    PanLimits limits;
+    const QRectF shown = imageTransform().mapRect(QRectF(QPointF(), QSizeF(imageSize())));
+    const double thickness = m_scrollBars ? m_hbar->sizeHint().height() : 0;
+    // Within a pixel of fitting is fitting: rounding must not bring up a bar.
+    limits.horizontal = shown.width() - width() > 1.0;
+    limits.vertical = shown.height() - height() > 1.0;
+    // A bar covers a strip of the image, so the other direction can overflow only because of it.
+    if (thickness > 0) {
+        limits.horizontal = limits.horizontal || (limits.vertical && shown.width() - (width() - thickness) > 1.0);
+        limits.vertical = limits.vertical || (limits.horizontal && shown.height() - (height() - thickness) > 1.0);
+    }
+    limits.thickness = int(thickness);
+    limits.extraX = (shown.width() - width()) / 2.0;
+    limits.extraY = (shown.height() - height()) / 2.0;
+    // The far edge only has to reach the edge of what the other bar leaves visible.
+    limits.maxX = limits.horizontal ? limits.extraX : 0.0;
+    limits.maxY = limits.vertical ? limits.extraY : 0.0;
+    limits.minX = limits.horizontal ? -(limits.extraX + (limits.vertical ? thickness : 0)) : 0.0;
+    limits.minY = limits.vertical ? -(limits.extraY + (limits.horizontal ? thickness : 0)) : 0.0;
+    return limits;
+}
+
 void ImageView::clampPan()
 {
-    const QRectF shown = imageTransform().mapRect(QRectF(QPointF(), QSizeF(imageSize())));
-    const double maxX = qMax(0.0, (shown.width() - width()) / 2.0);
-    const double maxY = qMax(0.0, (shown.height() - height()) / 2.0);
-    m_pan.setX(qBound(-maxX, m_pan.x(), maxX));
-    m_pan.setY(qBound(-maxY, m_pan.y(), maxY));
+    const PanLimits limits = panLimits();
+    m_pan.setX(qBound(limits.minX, m_pan.x(), limits.maxX));
+    m_pan.setY(qBound(limits.minY, m_pan.y(), limits.maxY));
 }
 
 void ImageView::pan(const QPointF &delta)
@@ -577,24 +599,25 @@ void ImageView::updateScrollBars()
         m_vbar->hide();
         return;
     }
-    const QRectF shown = imageTransform().mapRect(QRectF(QPointF(), QSizeF(imageSize())));
-    // Within a pixel of fitting is fitting: rounding must not bring up a bar.
-    auto overflow = [](double extra) { return extra > 1.0 ? int(std::ceil(extra)) : 0; };
-    const int horizontal = overflow(shown.width() - width());
-    const int vertical = overflow(shown.height() - height());
-    const int thickness = m_hbar->sizeHint().height();
+    const PanLimits limits = panLimits();
+    const int thickness = limits.thickness;
+    const int horizontal = limits.horizontal ? int(std::ceil(limits.maxX - limits.minX)) : 0;
+    const int vertical = limits.vertical ? int(std::ceil(limits.maxY - limits.minY)) : 0;
+    // The room the image has once the other bar is taken off.
+    const int usableWidth = width() - (limits.vertical ? thickness : 0);
+    const int usableHeight = height() - (limits.horizontal ? thickness : 0);
     m_syncingBars = true;
     m_hbar->setRange(0, horizontal);
-    m_hbar->setPageStep(width());
-    m_hbar->setValue(int(std::lround(horizontal / 2.0 - m_pan.x())));
+    m_hbar->setPageStep(usableWidth);
+    m_hbar->setValue(int(std::lround(limits.extraX - m_pan.x())));
     m_vbar->setRange(0, vertical);
-    m_vbar->setPageStep(height());
-    m_vbar->setValue(int(std::lround(vertical / 2.0 - m_pan.y())));
+    m_vbar->setPageStep(usableHeight);
+    m_vbar->setValue(int(std::lround(limits.extraY - m_pan.y())));
     m_syncingBars = false;
-    m_hbar->setGeometry(0, height() - thickness, width() - (vertical > 0 ? thickness : 0), thickness);
-    m_vbar->setGeometry(width() - thickness, 0, thickness, height() - (horizontal > 0 ? thickness : 0));
-    m_hbar->setVisible(horizontal > 0);
-    m_vbar->setVisible(vertical > 0);
+    m_hbar->setGeometry(0, height() - thickness, usableWidth, thickness);
+    m_vbar->setGeometry(width() - thickness, 0, thickness, usableHeight);
+    m_hbar->setVisible(limits.horizontal);
+    m_vbar->setVisible(limits.vertical);
 }
 
 void ImageView::setBorder(int width, const QColor &color)

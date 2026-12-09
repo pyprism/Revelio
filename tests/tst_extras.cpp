@@ -306,7 +306,7 @@ private slots:
                 horizontal = bar;
         }
         QVERIFY(horizontal && horizontal->isVisible());
-        QCOMPARE(horizontal->value(), horizontal->maximum() / 2); // centered
+        QCOMPARE(horizontal->value(), 350); // centered: half of the 700 px overflow
         const QPointF before = view.imageTransform().map(QPointF(0, 0));
         horizontal->setValue(0); // the left edge
         const QPointF after = view.imageTransform().map(QPointF(0, 0));

@@ -156,6 +156,13 @@ private:
     void setZoom(double zoom, const QPointF &anchor);
     void rotate(int degrees);
     void pan(const QPointF &delta);
+    struct PanLimits {
+        bool horizontal = false, vertical = false; // overflow, counting the strip a bar covers
+        int thickness = 0;
+        double extraX = 0, extraY = 0; // half the overflow of the full widget
+        double minX = 0, maxX = 0, minY = 0, maxY = 0;
+    };
+    PanLimits panLimits() const;
     void clampPan();
     void panToStartEdge();
     void viewChanged();

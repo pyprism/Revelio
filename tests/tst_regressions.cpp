@@ -498,6 +498,36 @@ private slots:
         QCOMPARE(FileOps::copySuggestion(dir.filePath("a.jpg")), dir.filePath("a.jpg"));
     }
 
+    void i20_scrollBarEndsShowTheImageEdges()
+    {
+        ImageView view;
+        view.resize(300, 300);
+        view.show();
+        LoadResult result;
+        result.image = solid(1000, 1000, Qt::blue);
+        result.fullSize = result.image.size();
+        view.setImage(result);
+        view.setScrollBars(true);
+        view.actualSize();
+        QScrollBar *horizontal = nullptr, *vertical = nullptr;
+        for (QScrollBar *bar : view.findChildren<QScrollBar *>())
+            (bar->orientation() == Qt::Horizontal ? horizontal : vertical) = bar;
+        QVERIFY(horizontal->isVisible() && vertical->isVisible());
+        const int thickness = vertical->width();
+        // At the far ends the image edge sits at the edge of what the other bar leaves visible.
+        horizontal->setValue(horizontal->maximum());
+        vertical->setValue(vertical->maximum());
+        const QPointF end = view.imageTransform().map(QPointF(1000, 1000));
+        QVERIFY(qAbs(end.x() - (300 - thickness)) < 1.5);
+        QVERIFY(qAbs(end.y() - (300 - thickness)) < 1.5);
+        horizontal->setValue(0);
+        vertical->setValue(0);
+        const QPointF start = view.imageTransform().map(QPointF(0, 0));
+        QVERIFY(qAbs(start.x()) < 1.5 && qAbs(start.y()) < 1.5);
+        QCOMPARE(horizontal->pageStep(), 300 - thickness);
+        QCOMPARE(vertical->pageStep(), 300 - thickness);
+    }
+
     void i19_outsideFilesGoToAVisibleWindow()
     {
         QTemporaryDir dir;
