@@ -95,8 +95,11 @@ void MainWindow::openRequest(const CommandLine::Request &request)
         // Shown on its own: its temporary folder holds nothing else worth browsing.
         place([&] { openCollection({request.standardInputFile}, tr("Image from standard input")); });
     }
-    if (!files.isEmpty())
+    if (!files.isEmpty()) {
+        m_gathering = request.gather;
         place([&] { open(files); });
+        m_gathering = false;
+    }
     for (const QString &folder : std::as_const(folders))
         place([&] { open({folder}); });
     // A slideshow asked for with a web address runs on what is downloaded, in its own tab:
@@ -131,19 +134,26 @@ void MainWindow::installCommandLineTool()
                                      .arg(link))
                != QMessageBox::Yes)
         return;
-    if (!CommandLineTool::isInstalled()) {
-        const QString error = CommandLineTool::install();
+    // Linking may ask for an administrator's password and waits for the answer: not on this thread.
+    auto finish = [this, title, link](const QString &error) {
         if (!error.isEmpty()) {
             QMessageBox::warning(this, title, error);
             return;
         }
+        QString text = tr("The revelio command is installed as %1. In a new terminal window, "
+                          "type revelio --help to see what it can do.").arg(link);
+        if (!CommandLineTool::linkFolderIsOnPath())
+            text += QStringLiteral("\n\n")
+                    + tr("%1 is not on your PATH yet. Add it in your shell's settings, or log in again "
+                         "if your system adds it when it exists.")
+                          .arg(QDir::toNativeSeparators(QFileInfo(CommandLineTool::link()).absolutePath()));
+        QMessageBox::information(this, title, text);
+    };
+    if (CommandLineTool::isInstalled()) {
+        finish(QString());
+        return;
     }
-    QString text = tr("The revelio command is installed as %1. In a new terminal window, "
-                      "type revelio --help to see what it can do.").arg(link);
-    if (!CommandLineTool::linkFolderIsOnPath())
-        text += QStringLiteral("\n\n")
-                + tr("%1 is not on your PATH yet. Add it in your shell's settings, or log in again "
-                     "if your system adds it when it exists.")
-                      .arg(QDir::toNativeSeparators(QFileInfo(CommandLineTool::link()).absolutePath()));
-    QMessageBox::information(this, title, text);
+    if (m_fileBusy)
+        return;
+    runFileOperation([] { return CommandLineTool::install(); }, finish);
 }
