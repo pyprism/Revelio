@@ -814,8 +814,101 @@ QImage ExtraFormats::read(const QString &path, const QSize &bound, QSize *fullSi
     return image;
 }
 
+namespace {
+// The size a built-in reader would give, from the start of the file alone.
+QSize headerSize(const QString &path, const QString &suffix)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    if (suffix == QLatin1String("dds")) {
+        const QByteArray head = file.read(148);
+        const uchar *p = reinterpret_cast<const uchar *>(head.constData());
+        if (head.size() < 128 || std::memcmp(p, "DDS ", 4) != 0)
+            return {};
+        const quint32 height = le32(p + 12), width = le32(p + 16);
+        return sizeAllowed(width, height) ? QSize(int(width), int(height)) : QSize();
+    }
+    if (suffix == QLatin1String("psd")) {
+        const QByteArray head = file.read(26);
+        const uchar *p = reinterpret_cast<const uchar *>(head.constData());
+        if (head.size() < 26 || std::memcmp(p, "8BPS", 4) != 0 || be16(p + 4) != 1)
+            return {};
+        const quint32 height = be32(p + 14), width = be32(p + 18);
+        return sizeAllowed(width, height) ? QSize(int(width), int(height)) : QSize();
+    }
+    if (suffix == QLatin1String("hdr")) {
+        // Header lines until an empty line, then the resolution line.
+        const QByteArray head = file.read(4096);
+        if (!head.startsWith("#?RADIANCE") && !head.startsWith("#?RGBE"))
+            return {};
+        const QList<QByteArray> lines = head.split('\n');
+        for (qsizetype i = 0; i + 1 < lines.size(); ++i) {
+            if (!lines.at(i).trimmed().isEmpty())
+                continue;
+            const QList<QByteArray> parts = lines.at(i + 1).trimmed().split(' ');
+            if (parts.size() != 4)
+                return {};
+            const int height = parts[1].toInt(), width = parts[3].toInt();
+            return sizeAllowed(width, height) ? QSize(width, height) : QSize();
+        }
+    }
+    return {};
+}
+
+#ifdef REVELIO_HAVE_EXIV2
+// The picture a RAW file shows is its largest preview; its size is in the metadata.
+QSize rawPreviewSize(const QString &path)
+{
+    try {
+        auto file = Exiv2::ImageFactory::open(QFile::encodeName(path).toStdString());
+        if (!file.get())
+            return {};
+        file->readMetadata();
+        Exiv2::PreviewManager manager(*file);
+        qint64 best = 0;
+        QSize size;
+        for (const auto &properties : manager.getPreviewProperties()) {
+            if (properties.extension_ != ".jpg" && properties.extension_ != ".tif")
+                continue;
+            const qint64 area = qint64(properties.width_) * properties.height_;
+            if (area > best) {
+                best = area;
+                size = QSize(int(properties.width_), int(properties.height_));
+            }
+        }
+        const auto it = file->exifData().findKey(Exiv2::ExifKey("Exif.Image.Orientation"));
+        const int orientation = it == file->exifData().end() ? 1 : QString::fromStdString(it->toString()).toInt();
+        return orientation >= 5 && orientation <= 8 ? size.transposed() : size;
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+#endif
+} // namespace
+
 QSize ExtraFormats::size(const QString &path)
 {
+    // The header says it where there is one to read: decoding a picture to learn its size is
+    // slow for a folder of them, and holds the whole picture meanwhile.
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (systemSuffixes().contains(suffix)) {
+        const QSize known = systemSize(path);
+        if (known.isValid())
+            return known;
+    }
+    if (!librarySuffixes().contains(suffix)) {
+        const QSize known = headerSize(path, suffix);
+        if (known.isValid())
+            return known;
+#ifdef REVELIO_HAVE_EXIV2
+        if (rawSuffixes().contains(suffix)) {
+            const QSize raw = rawPreviewSize(path);
+            if (raw.isValid())
+                return raw;
+        }
+#endif
+    }
     QSize full;
     QString error;
     const QImage image = read(path, QSize(64, 64), &full, &error);
