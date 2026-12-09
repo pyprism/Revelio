@@ -10,12 +10,14 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QRegularExpression>
 #include <QFileInfo>
 #include <QImage>
 #include <QLocale>
 #include <QMimeDatabase>
 #include <QSaveFile>
 
+#include <cstring>
 #include <numeric>
 
 #ifdef Q_OS_MACOS
@@ -276,6 +278,11 @@ QString copyMetadata(const QString &source, const QString &target, const QSize &
             exif["Exif.Photo.PixelYDimension"] = uint32_t(newSize.height());
         }
         Exiv2::ExifThumb(exif).erase(); // the preview still shows the old picture
+        // XMP can hold an orientation of its own; the pixels are upright now.
+        Exiv2::XmpData &xmp = copy->xmpData();
+        const auto xmpOrientation = xmp.findKey(Exiv2::XmpKey("Xmp.tiff.Orientation"));
+        if (xmpOrientation != xmp.end())
+            xmp.erase(xmpOrientation);
         copy->writeMetadata();
 
         Exiv2::BasicIo &io = copy->io();
@@ -300,11 +307,55 @@ QString copyMetadata(const QString &source, const QString &target, const QSize &
 }
 
 namespace {
+// XMP is plain text inside the file, so a position in it is found without a reader for it:
+// exif:GPSLatitude as an element or as an attribute, "51,30.5N" (degrees, minutes, direction).
+bool xmpHasPosition(const void *data, size_t size)
+{
+    return QByteArrayView(static_cast<const char *>(data), qsizetype(size)).contains("GPSLatitude");
+}
+
+std::optional<std::pair<double, double>> xmpPosition(const void *data, size_t size)
+{
+    const QByteArray text(static_cast<const char *>(data), qsizetype(size));
+    auto axis = [&text](const char *name) -> std::optional<double> {
+        static const QRegularExpression value(QStringLiteral("^[\\s]*([0-9.,]+)([NSEWnsew]?)"));
+        const qsizetype at = text.indexOf(name);
+        if (at < 0)
+            return std::nullopt;
+        qsizetype from = at + qsizetype(std::strlen(name));
+        if (from >= text.size() || (text.at(from) != '>' && text.at(from) != '='))
+            return std::nullopt;
+        ++from;
+        if (from < text.size() && (text.at(from) == '"' || text.at(from) == '\''))
+            ++from;
+        const QRegularExpressionMatch match = value.match(QString::fromLatin1(text.mid(from, 40)));
+        if (!match.hasMatch())
+            return std::nullopt;
+        double degrees = 0, scale = 1;
+        for (const QString &part : match.captured(1).split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+            bool ok = false;
+            const double number = part.toDouble(&ok);
+            if (!ok || scale > 3600)
+                return std::nullopt;
+            degrees += number / scale;
+            scale *= 60;
+        }
+        const QString direction = match.captured(2).toUpper();
+        return direction == QLatin1String("S") || direction == QLatin1String("W") ? -degrees : degrees;
+    };
+    const auto latitude = axis("GPSLatitude"), longitude = axis("GPSLongitude");
+    if (latitude && longitude)
+        return std::make_pair(*latitude, *longitude);
+    return std::nullopt;
+}
+} // namespace
+
+namespace {
 ExifSummary readExifSummaryFromFile(const QString &path)
 {
     ExifSummary summary;
 #ifdef REVELIO_HAVE_EXIV2
-    const FileBytes bytes(path, 768 * 1024);
+    const FileBytes bytes(path, 2 * 1024 * 1024); // a large profile can come before the EXIF block
     if (bytes.isEmpty())
         return summary;
     try {
@@ -326,7 +377,8 @@ ExifSummary readExifSummaryFromFile(const QString &path)
         }
         summary.camera = (text("Exif.Image.Make") + QLatin1Char(' ') + text("Exif.Image.Model")).trimmed();
         summary.lens = text("Exif.Photo.LensModel");
-        summary.hasGps = exif.findKey(Exiv2::ExifKey("Exif.GPSInfo.GPSLatitude")) != exif.end();
+        summary.hasGps = exif.findKey(Exiv2::ExifKey("Exif.GPSInfo.GPSLatitude")) != exif.end()
+                         || xmpHasPosition(bytes.data(), bytes.size());
     } catch (const std::exception &) {
     }
 #else
@@ -375,6 +427,8 @@ std::optional<std::pair<double, double>> gpsPosition(const QString &path)
             axis("Exif.GPSInfo.GPSLongitude", "Exif.GPSInfo.GPSLongitudeRef", "W");
         if (latitude && longitude)
             return std::make_pair(*latitude, *longitude);
+        // Not in the EXIF block: XMP may hold it (a build of Exiv2 without XMP does not read it).
+        return xmpPosition(bytes.data(), bytes.size());
     } catch (const std::exception &) {
     }
 #else
