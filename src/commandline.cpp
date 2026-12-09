@@ -399,8 +399,11 @@ std::optional<Request> Request::fromJson(const QJsonObject &object)
     }
     request.fullScreen = object.value(QStringLiteral("fullScreen")).toBool();
     request.slideshow = object.value(QStringLiteral("slideshow")).toBool();
+    // 0 means the window's own interval; anything else is held to the limits of the command line.
     request.intervalMs = qBound(0, object.value(QStringLiteral("intervalMs")).toInt(),
                                 int(kMaximumInterval * 1000));
+    if (request.intervalMs > 0)
+        request.intervalMs = qMax(request.intervalMs, int(kMinimumInterval * 1000));
     request.shuffle = object.value(QStringLiteral("shuffle")).toBool();
     const int view = object.value(QStringLiteral("view")).toInt();
     if (view < int(View::Saved) || view > int(View::Zoom))
