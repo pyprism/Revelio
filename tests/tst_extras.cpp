@@ -333,8 +333,9 @@ private slots:
         QCOMPARE(shot.pixelColor(int(shown.left()), 100), QColor(255, 0, 255));
         view.setBorder(0);
 
-        view.setClipping(true); // white is clipped: red overlay
-        shot = view.grab().toImage();
+        view.setClipping(true); // white is clipped: red overlay, once its mask is made (off the paint)
+        QTRY_VERIFY_WITH_TIMEOUT((shot = view.grab().toImage(), shot.pixelColor(100, 100).red()
+                                                                   > shot.pixelColor(100, 100).blue() + 40), 5000);
         const QColor inside = shot.pixelColor(100, 100);
         QVERIFY(inside.red() > inside.blue() + 40);
         view.setClipping(false);

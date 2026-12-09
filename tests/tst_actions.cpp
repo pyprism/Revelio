@@ -192,9 +192,9 @@ private slots:
                  QDir::toNativeSeparators(m_dir.filePath("a.png")));
         trigger("copyName");
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("a.png"));
-        trigger("copyFile");
-        QCOMPARE(QApplication::clipboard()->mimeData()->urls(),
-                 QList<QUrl>{QUrl::fromLocalFile(m_dir.filePath("a.png"))});
+        trigger("copyFile"); // whether the file says where it was taken is read off the GUI thread
+        QTRY_COMPARE(QApplication::clipboard()->mimeData()->urls(),
+                     QList<QUrl>{QUrl::fromLocalFile(m_dir.filePath("a.png"))});
     }
 
     void inspectsPixels()

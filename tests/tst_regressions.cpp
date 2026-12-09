@@ -2,6 +2,9 @@
 // Copyright (C) 2026 Ashutosh Das
 
 #include "animator.h"
+#include "batch.h"
+#include "clitool.h"
+#include "commandline.h"
 #include "dialogs.h"
 #include "extraformats.h"
 #include "fileops.h"
@@ -9,12 +12,15 @@
 #include "filewatcher.h"
 #include "mainwindow.h"
 #include "metadata.h"
+#include "playlist.h"
 #include "tools.h"
+#include "updatecheck.h"
 
 #include <QAction>
 #include <QClipboard>
 #include <QFileDialog>
 #include <QFileOpenEvent>
+#include <QImageWriter>
 #include <QImageReader>
 #include <QSignalSpy>
 #include <QThread>
@@ -25,6 +31,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QListWidget>
+#include <QMenu>
 #include <QScrollBar>
 #include <QSettings>
 #include <QStandardPaths>
@@ -977,6 +984,256 @@ private slots:
         QTRY_VERIFY(probe.list->item(0)->data(Qt::UserRole + 1).toBool());
         QTRY_VERIFY(probe.list->item(0)->icon().pixmap(QSize(32, 32)).toImage().pixelColor(16, 16) == QColor(Qt::green));
         QVERIFY(before.pixelColor(16, 16) == QColor(Qt::red));
+    }
+
+    // macOS put "Install Command Line Tool…" in the application menu twice: the
+    // action stayed in its first menu after the menus were arranged again.
+    void roleActionsAreInOneMenuOnly()
+    {
+        MainWindow window;
+        for (QAction *action : window.findChildren<QAction *>()) {
+            if (action->menuRole() == QAction::NoRole || action->menuRole() == QAction::TextHeuristicRole)
+                continue;
+            int menus = 0;
+            for (QMenu *menu : window.findChildren<QMenu *>())
+                menus += menu->actions().contains(action) ? 1 : 0;
+            QVERIFY2(menus <= 1, qPrintable(action->objectName()));
+        }
+    }
+
+    // --- found in a read of the source ---
+
+    void nameFilterSurvivesOpeningFiles()
+    {
+        Playlist list;
+        list.setFilter("cat");
+        list.clear();
+        list.set({"/x/cat1.png", "/x/dog1.png", "/x/cat2.png"});
+        QCOMPARE(list.filter(), QStringLiteral("cat"));
+        QCOMPARE(list.count(), 2);
+    }
+
+    void renameGoesInAnOrderThatNeverTakesAFreeName()
+    {
+        QTemporaryDir dir;
+        const QStringList paths{dir.filePath("1.png"), dir.filePath("2.png"), dir.filePath("3.png")};
+        for (const QString &path : paths)
+            QVERIFY(solid(4, 4, Qt::red).save(path));
+        // 1 -> 2, 2 -> 3, 3 -> 4: each takes the name of the next one.
+        const QStringList names{"2.png", "3.png", "4.png"};
+        QVERIFY(Batch::checkNames(paths, names).isEmpty());
+        const QList<int> order = Batch::renameOrder(paths, names);
+        QCOMPARE(order, (QList<int>{2, 1, 0}));
+        for (int i : order)
+            QCOMPARE(FileOps::rename(paths.at(i), names.at(i)), QString());
+        for (const char *name : {"2.png", "3.png", "4.png"})
+            QVERIFY(QFileInfo::exists(dir.filePath(name)));
+        // Two files swapping names cannot be done one after the other.
+        QVERIFY(Batch::renameOrder({dir.filePath("a.png"), dir.filePath("b.png")}, {"b.png", "a.png"}).isEmpty());
+        QVERIFY(!Batch::checkNames({dir.filePath("a.png"), dir.filePath("b.png")}, {"b.png", "a.png"}).isEmpty());
+    }
+
+    void copiesCarryNoTextFromTheOriginal()
+    {
+        QImage image = solid(16, 16, Qt::red);
+        image.setText(QStringLiteral("XML:com.adobe.xmp"),
+                      QStringLiteral("<x:xmpmeta><exif:GPSLatitude>51,30N</exif:GPSLatitude></x:xmpmeta>"));
+        image.setText(QStringLiteral("Description"), QStringLiteral("a secret place"));
+        QTemporaryDir dir;
+        for (const char *name : {"copy.png", "copy.jpg"}) {
+            QVERIFY(FileOps::save(image, dir.filePath(name)).isEmpty());
+            QFile file(dir.filePath(name));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QByteArray bytes = file.readAll();
+            QVERIFY2(!bytes.contains("GPSLatitude") && !bytes.contains("secret place"), name);
+        }
+        // The picture itself is still there, and the original keeps its text.
+        QCOMPARE(QImage(dir.filePath("copy.png")).pixelColor(3, 3), QColor(Qt::red));
+        QCOMPARE(image.textKeys().size(), 2);
+        // Batch conversion writes no text either.
+        const QString source = dir.filePath("source.png");
+        QVERIFY(image.save(source));
+        Batch::ConvertOptions options;
+        options.format = "png";
+        options.folder = dir.filePath("out");
+        QString written;
+        QCOMPARE(Batch::convert(source, options, &written), QString());
+        QFile converted(written);
+        QVERIFY(converted.open(QIODevice::ReadOnly));
+        QVERIFY(!converted.readAll().contains("secret place"));
+    }
+
+    void locationInXmpCountsAsALocation()
+    {
+        if (!canCopyMetadata())
+            QSKIP("This build reads no metadata.");
+        QTemporaryDir dir;
+        const QString plain = dir.filePath("plain.jpg"), path = dir.filePath("xmp.jpg");
+        QVERIFY(solid(16, 16, Qt::blue).save(plain));
+        QFile in(plain);
+        QVERIFY(in.open(QIODevice::ReadOnly));
+        const QByteArray jpeg = in.readAll();
+        // An XMP packet with a position, as an APP1 segment right after the start of the file.
+        QByteArray packet("http://ns.adobe.com/xap/1.0/\0", 29);
+        packet += "<?xpacket begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>"
+                  "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF "
+                  "xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+                  "<rdf:Description rdf:about=\"\" xmlns:exif=\"http://ns.adobe.com/exif/1.0/\">"
+                  "<exif:GPSLatitude>51,30.0N</exif:GPSLatitude>"
+                  "<exif:GPSLongitude>0,7.5W</exif:GPSLongitude>"
+                  "</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>";
+        QByteArray segment("\xff\xe1", 2);
+        segment += char((packet.size() + 2) >> 8);
+        segment += char((packet.size() + 2) & 255);
+        segment += packet;
+        QFile out(path);
+        QVERIFY(out.open(QIODevice::WriteOnly));
+        out.write(jpeg.left(2) + segment + jpeg.mid(2));
+        out.close();
+        QVERIFY(readExifSummary(path).hasGps);
+        const auto position = gpsPosition(path);
+        QVERIFY(position.has_value());
+        QVERIFY(qAbs(position->first - 51.5) < 0.001);
+        QVERIFY(qAbs(position->second + 0.125) < 0.001);
+        QVERIFY(!readExifSummary(plain).hasGps);
+    }
+
+    void slideshowIntervalOfAForwardedRequestKeepsTheMinimum()
+    {
+        CommandLine::Request request;
+        request.slideshow = true;
+        request.intervalMs = 150;
+        QJsonObject object = request.toJson();
+        object[QStringLiteral("intervalMs")] = 1;
+        const auto parsed = CommandLine::Request::fromJson(object);
+        QVERIFY(parsed.has_value());
+        QCOMPARE(parsed->intervalMs, int(CommandLine::kMinimumInterval * 1000));
+        object[QStringLiteral("intervalMs")] = 0; // the window's own interval
+        QCOMPARE(CommandLine::Request::fromJson(object)->intervalMs, 0);
+    }
+
+    void aLinkWithRevelioInItsNameAloneIsNotOurs()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Windows has no command link to replace.");
+#endif
+        QTemporaryDir dir;
+        QFile revelio(dir.filePath("Revelio-1.AppImage"));
+        QVERIFY(revelio.open(QIODevice::WriteOnly));
+        revelio.close();
+        QFile other(dir.filePath("revelio-helper"));
+        QVERIFY(other.open(QIODevice::WriteOnly));
+        other.close();
+        const QString to = dir.filePath("bin/revelio");
+        QDir().mkpath(dir.filePath("bin"));
+        QVERIFY(QFile::link(other.fileName(), to));
+        QVERIFY(CommandLineTool::install(revelio.fileName(), to).contains("left alone"));
+        QCOMPARE(QFileInfo(to).symLinkTarget(), other.fileName());
+    }
+
+    void histogramOfARegionCountsOnlyThatRegion()
+    {
+        QImage image(20, 10, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        for (int y = 0; y < 10; ++y)
+            for (int x = 10; x < 20; ++x)
+                image.setPixel(x, y, qRgb(0, 0, 255));
+        const Histogram whole = Histogram::of(image);
+        QCOMPARE(whole.red[255], 100u);
+        QCOMPARE(whole.blue[255], 100u);
+        const Histogram right = Histogram::of(image, QRect(10, 0, 10, 10));
+        QCOMPARE(right.red[255], 0u);
+        QCOMPARE(right.blue[255], 100u);
+    }
+
+    void sizeOfBuiltInFormatsComesFromTheHeader()
+    {
+        QTemporaryDir dir;
+        // Only headers: a decode would fail, so the size must have been read from the start.
+        QByteArray dds(128, '\0');
+        dds.replace(0, 4, "DDS ");
+        dds[12] = 0x20; // height 32
+        dds[16] = 0x40; // width 64
+        QFile file(dir.filePath("a.dds"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(dds);
+        file.close();
+        QCOMPARE(ExtraFormats::size(file.fileName()), QSize(64, 32));
+        QByteArray psd(26, '\0');
+        psd.replace(0, 4, "8BPS");
+        psd[5] = 1;
+        psd[17] = 0x30; // height 48
+        psd[21] = 0x50; // width 80
+        QFile second(dir.filePath("a.psd"));
+        QVERIFY(second.open(QIODevice::WriteOnly));
+        second.write(psd);
+        second.close();
+        QCOMPARE(ExtraFormats::size(second.fileName()), QSize(80, 48));
+    }
+
+    void duplicatesAreTrashedByTheWindowNotByTheDialog()
+    {
+        QTemporaryDir dir;
+        const QString a = dir.filePath("a.png"), b = dir.filePath("b.png");
+        QVERIFY(solid(4, 4, Qt::red).save(a));
+        QVERIFY(solid(4, 4, Qt::red).save(b));
+        DuplicatesDialog dialog({{a, b}});
+        QSignalSpy spy(&dialog, &DuplicatesDialog::trashRequested);
+        auto *tree = dialog.findChild<QTreeWidget *>();
+        QVERIFY(tree);
+        tree->topLevelItem(0)->child(1)->setCheckState(0, Qt::Checked);
+        QPushButton *trash = nullptr;
+        for (auto *button : dialog.findChildren<QPushButton *>()) {
+            if (button->text().contains("Trash"))
+                trash = button;
+        }
+        QVERIFY(trash);
+        trash->click();
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(spy.first().first().toStringList(), QStringList{b});
+        QVERIFY(QFileInfo::exists(b)); // the dialog moved nothing itself
+    }
+
+    void filesArrivingWhileGatheringKeepTheCurrentPicture()
+    {
+        QTemporaryDir dir;
+        QStringList files;
+        for (const char *name : {"a.png", "b.png", "c.png"}) {
+            files << dir.filePath(name);
+            QVERIFY(solid(8, 8, Qt::green).save(files.last()));
+        }
+        MainWindow window;
+        window.show();
+        CommandLine::Request request;
+        request.gather = true;
+        request.paths = {files.at(0), files.at(1)};
+        window.openRequest(request);
+        QTRY_VERIFY(window.windowTitle().contains("a.png"));
+        trigger(window, "next");
+        QTRY_VERIFY(window.windowTitle().contains("b.png"));
+        request.paths = files; // a newcomer joined
+        window.openRequest(request);
+        QTest::qWait(300);
+        QTRY_VERIFY(window.windowTitle().contains("b.png"));
+        QVERIFY(!window.windowTitle().contains("a.png"));
+    }
+
+    void updateCheckComparesVersionsAndTrustsOnlyItsOwnPages()
+    {
+        QVERIFY(UpdateCheck::isNewer("1.2.4", "1.2.3"));
+        QVERIFY(UpdateCheck::isNewer("v1.10.0", "1.9.9"));
+        QVERIFY(!UpdateCheck::isNewer("1.2.3", "1.2.3"));
+        QVERIFY(UpdateCheck::isNewer("1.2.4", "1.2.3-dev"));
+        QVERIFY(!UpdateCheck::isNewer("1.2.3", "1.2.3-dev")); // a dev build of 1.2.3 is not behind 1.2.3
+        QVERIFY(!UpdateCheck::isNewer("nonsense", "1.2.3"));
+        const QByteArray good = "{\"tag_name\":\"v2.0.1\",\"html_url\":\"https://github.com/pyprism/Revelio/releases/tag/v2.0.1\"}";
+        const UpdateCheck::Release release = UpdateCheck::parse(good);
+        QVERIFY(release.valid());
+        QCOMPARE(release.version, QStringLiteral("2.0.1"));
+        // A page elsewhere, a draft or a pre-release is never offered.
+        QVERIFY(!UpdateCheck::parse("{\"tag_name\":\"v2.0.1\",\"html_url\":\"https://evil.example/releases/\"}").valid());
+        QVERIFY(!UpdateCheck::parse("{\"tag_name\":\"v2.0.1\",\"prerelease\":true,\"html_url\":\"https://github.com/pyprism/Revelio/releases/tag/v2.0.1\"}").valid());
+        QVERIFY(!UpdateCheck::parse("not json").valid());
     }
 };
 
