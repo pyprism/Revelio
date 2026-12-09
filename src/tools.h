@@ -14,14 +14,15 @@
 struct Histogram
 {
     std::array<quint32, 256> red{}, green{}, blue{}, luminance{};
-    static Histogram of(const QImage &image);
+    // Of the whole picture, or of `region` (in pixels of the image) without copying it out.
+    static Histogram of(const QImage &image, const QRect &region = QRect());
 };
 
 class HistogramWidget : public QWidget
 {
 public:
     explicit HistogramWidget(QWidget *parent = nullptr);
-    void setImage(const QImage &image);
+    void setImage(const QImage &image, const QRect &region = QRect());
     void setNote(const QString &note); // what the counts are of, when not the whole image
 
 protected:
