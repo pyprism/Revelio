@@ -8,6 +8,7 @@
 
 #include <QComboBox>
 #include <QDateTime>
+#include <QHash>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
@@ -58,7 +59,39 @@ QString checkNames(const QStringList &paths, const QStringList &newNames)
             && !FileOps::isSameFile(target, paths.at(i)))
             return QObject::tr("\"%1\" already exists.").arg(name);
     }
+    if (renameOrder(paths, newNames).size() != paths.size())
+        return QObject::tr("The files would swap names. Use another pattern.");
     return {};
+}
+
+QList<int> renameOrder(const QStringList &paths, const QStringList &newNames)
+{
+    const auto key = [](const QString &path) { return QFileInfo(path).absoluteFilePath().toLower(); };
+    QHash<QString, int> at; // where each file is now
+    for (int i = 0; i < paths.size(); ++i)
+        at.insert(key(paths.at(i)), i);
+    QList<int> blocker(paths.size(), -1); // the file that must move first
+    for (int i = 0; i < paths.size(); ++i) {
+        const QString target = key(QDir(QFileInfo(paths.at(i)).absolutePath()).filePath(newNames.at(i)));
+        const int other = at.value(target, -1);
+        blocker[i] = other == i ? -1 : other;
+    }
+    QList<int> order;
+    QList<char> state(paths.size(), 0); // 0 new, 1 on the way, 2 done
+    for (int start = 0; start < paths.size(); ++start) {
+        QList<int> chain;
+        for (int i = start; i >= 0 && state[i] != 2; i = blocker[i]) {
+            if (state[i] == 1)
+                return {}; // a circle
+            state[i] = 1;
+            chain << i;
+        }
+        for (auto it = chain.crbegin(); it != chain.crend(); ++it) {
+            state[*it] = 2;
+            order << *it;
+        }
+    }
+    return order;
 }
 
 QString convert(const QString &source, const ConvertOptions &options, QString *written)
@@ -88,7 +121,7 @@ QString convert(const QString &source, const ConvertOptions &options, QString *w
                                                          + QLatin1Char('.') + format);
     QImageWriter writer(target, format.toLatin1());
     writer.setQuality(options.quality);
-    if (!writer.write(image))
+    if (!writer.write(FileOps::withoutText(image)))
         return QObject::tr("%1 could not be written: %2")
             .arg(QDir::toNativeSeparators(target), writer.errorString());
     if (written)
