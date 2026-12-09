@@ -176,7 +176,7 @@ void Playlist::applyFilter(const QString &current)
 
 void Playlist::clear()
 {
-    m_filter.clear();
+    // The name filter is the user's choice (and saved), so it outlives the files.
     set({});
 }
 
