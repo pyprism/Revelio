@@ -34,6 +34,7 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QPainter>
 #include <QSettings>
@@ -42,6 +43,7 @@
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QThreadPool>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -537,9 +539,13 @@ SettingsDialog::SettingsDialog(const QList<QAction *> &commands, QWidget *parent
             != QMessageBox::Yes)
             return;
         QSettings store;
-        for (const char *group : {"view", "slideshow", "cache", "confirm", "session", "shortcuts",
-                                  "memory", "tools", "external", "animation", "formats"})
+        for (const char *group : {"view", "slideshow", "cache", "confirm", "shortcuts", "memory", "tools",
+                                  "external", "animation", "formats", "ui", "color", "colorVision", "browse",
+                                  "sort", "warn", "print"})
             store.remove(group);
+        // Startup choices only: the saved windows and the last image are not preferences.
+        for (const char *key : {"reopen", "restoreTabs", "singleInstance", "newWindowPerOpen"})
+            store.remove(QStringLiteral("session/") + QLatin1String(key));
         accept();
     });
     connect(buttons, &QDialogButtonBox::accepted, this, [=] {
@@ -577,18 +583,35 @@ DuplicatesDialog::DuplicatesDialog(const Duplicates::Groups &groups, QWidget *pa
     tree->setHeaderLabels({tr("File"), tr("Size"), tr("Dimensions")});
     tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     int number = 0;
+    QList<QPair<QTreeWidgetItem *, QString>> rows;
     for (const QStringList &group : groups) {
         auto *parentItem = new QTreeWidgetItem(tree, {tr("Group %1").arg(++number)});
         for (const QString &path : group) {
-            const QSize size = ExtraFormats::pictureSize(path);
-            auto *item = new QTreeWidgetItem(parentItem,
-                {QDir::toNativeSeparators(path),
-                 QLocale().formattedDataSize(QFileInfo(path).size()),
-                 QStringLiteral("%1 × %2").arg(size.width()).arg(size.height())});
+            auto *item = new QTreeWidgetItem(parentItem, {QDir::toNativeSeparators(path), QString(), QString()});
             item->setData(0, Qt::UserRole, path);
             item->setCheckState(0, Qt::Unchecked);
+            rows.append({item, path});
         }
         parentItem->setExpanded(true);
+    }
+    // Sizes and dimensions come from the files, so they are read off the GUI thread.
+    if (!rows.isEmpty()) {
+        QPointer<QTreeWidget> guard(tree);
+        QThreadPool::globalInstance()->start([guard, rows] {
+            for (const auto &[item, path] : rows) {
+                if (!guard)
+                    return;
+                const QSize size = ExtraFormats::pictureSize(path);
+                const QString bytes = QLocale().formattedDataSize(QFileInfo(path).size());
+                const QString dimensions = QStringLiteral("%1 × %2").arg(size.width()).arg(size.height());
+                QMetaObject::invokeMethod(guard.data(), [guard, item, bytes, dimensions] {
+                    if (!guard)
+                        return;
+                    item->setText(1, bytes); // the items live as long as the tree
+                    item->setText(2, dimensions);
+                }, Qt::QueuedConnection);
+            }
+        });
     }
     connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item) {
         const QString path = item->data(0, Qt::UserRole).toString();
@@ -622,22 +645,13 @@ DuplicatesDialog::DuplicatesDialog(const Duplicates::Groups &groups, QWidget *pa
                 return;
             }
         }
-        if (ticked.isEmpty()
-            || QMessageBox::question(this, windowTitle(),
-                                     tr("Move %n file(s) to the trash?", nullptr, ticked.size()))
-                   != QMessageBox::Yes)
+        if (ticked.isEmpty())
             return;
-        QStringList failed;
-        for (QTreeWidgetItem *item : std::as_const(ticked)) {
-            const QString path = item->data(0, Qt::UserRole).toString();
-            if (FileOps::moveToTrash(path).isEmpty())
-                delete item;
-            else
-                failed << QDir::toNativeSeparators(path);
-        }
-        if (!failed.isEmpty())
-            QMessageBox::warning(this, windowTitle(),
-                                 tr("Could not move to the trash:\n%1").arg(failed.join('\n')));
+        // The main window asks, moves in the background with progress, and can undo.
+        QStringList paths;
+        for (const QTreeWidgetItem *item : std::as_const(ticked))
+            paths << item->data(0, Qt::UserRole).toString();
+        emit trashRequested(paths); // the window closes this if it goes ahead
     });
 
     auto *layout = new QVBoxLayout(this);
@@ -663,6 +677,10 @@ CompareDialog::CompareDialog(const QString &left, const QString &right, QWidget 
         const QFileInfo info(paths[i]);
         auto *caption = new QLabel(info.fileName());
         connect(loader, &ImageLoader::loaded, this, [view, caption, info](const LoadResult &result) {
+            if (view->hasImage() && view->path() == result.path) {
+                view->replacePixels(result.image, result.display); // the full picture, same zoom and place
+                return;
+            }
             view->setImage(result);
             caption->setText(QStringLiteral("%1   %2 × %3   %4")
                                  .arg(info.fileName())
@@ -670,7 +688,10 @@ CompareDialog::CompareDialog(const QString &left, const QString &right, QWidget 
                                  .arg(result.size().height())
                                  .arg(QLocale().formattedDataSize(info.size())));
         });
-        loader->load(paths[i]);
+        // A reduced picture to begin with; the full one when the zoom needs it.
+        const QString file = paths[i];
+        connect(view, &ImageView::fullResolutionNeeded, loader, [loader, file] { loader->load(file); });
+        loader->load(file, QSize(2560, 2560));
         grid->addWidget(caption, 0, i);
         grid->addWidget(view, 1, i);
         grid->setColumnStretch(i, 1);
@@ -733,6 +754,8 @@ namespace {
 // transparent background.
 QImage fitted(const QImage &first, const QImage &second)
 {
+    if (second.size() == first.size()) // nothing to fit: no second pass over every pixel
+        return second.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     QImage out(first.size(), QImage::Format_ARGB32_Premultiplied);
     out.fill(Qt::transparent);
     const QSize size = second.size().scaled(first.size(), Qt::KeepAspectRatio);
@@ -823,6 +846,9 @@ OverlayDialog::OverlayDialog(const QImage &first, const QString &firstName, cons
     connect(flip, &QShortcut::activated, this, [this] {
         m_mode->setCurrentIndex(m_mode->currentIndex() == 2 ? 3 : 2);
     });
+    // Neither depends on the controls: made once, not at every move of a slider.
+    m_fitted = fitted(m_first, m_second);
+    m_mean = meanDifference(m_first, m_fitted);
     refresh();
     m_view->setViewLocked(true); // later changes keep the zoom and position
 }
@@ -834,17 +860,17 @@ void OverlayDialog::refresh()
     m_gain->setEnabled(mode == 1);
     QImage shown;
     switch (mode) {
-    case 0: shown = blend(m_first, m_second, m_opacity->value() / 100.0); break;
-    case 1: shown = difference(m_first, m_second, m_gain->value()); break;
+    case 0: shown = blend(m_first, m_fitted, m_opacity->value() / 100.0); break;
+    case 1: shown = difference(m_first, m_fitted, m_gain->value()); break;
     case 2: shown = m_first; break;
-    default: shown = fitted(m_first, m_second); break;
+    default: shown = m_fitted; break;
     }
     LoadResult result;
     result.image = shown;
     result.fullSize = shown.size();
     ImageLoader::attachDisplay(result); // color vision, as in the window
     m_view->setImage(result);
-    const double percent = meanDifference(m_first, m_second);
+    const double percent = m_mean;
     m_info->setText(tr("1: %1 (%2 × %3)   2: %4 (%5 × %6)   Mean difference: %7%")
                         .arg(m_names[0]).arg(m_first.width()).arg(m_first.height())
                         .arg(m_names[1]).arg(m_second.width()).arg(m_second.height())
