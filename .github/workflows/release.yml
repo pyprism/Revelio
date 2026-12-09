@@ -212,21 +212,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
-          # Each package also under a name without its version, so that the README's
-          # download buttons (releases/latest/download/<name>) always fetch the newest:
-          # Revelio-1.2.3-macos-arm64.dmg -> Revelio-macos-arm64.dmg,
-          # revelio_1.2.3_amd64.deb -> revelio_amd64.deb, revelio-1.2.3-1.x86_64.rpm -> revelio.x86_64.rpm.
-          version="${RELEASE_TAG#v}"
-          mkdir -p latest
-          for file in dist/*; do
-            name="$(basename "$file")"
-            stable="${name/-$version-1./.}"
-            stable="${stable/-$version/}"
-            stable="${stable/_$version/}"
-            if [[ "$stable" != "$name" ]]; then cp "$file" "latest/$stable"; fi
-          done
-          files=(dist/* latest/*)
-          [[ ${#files[@]} -gt 0 ]] || { echo "Nothing was built"; exit 1; }
+          [[ -n "$(ls dist 2>/dev/null)" ]] || { echo "Nothing was built"; exit 1; }
+          files=(dist/*)
           gh release upload "$RELEASE_TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Report failed platforms

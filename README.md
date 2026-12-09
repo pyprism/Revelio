@@ -52,18 +52,18 @@ more than this, and Revelio's test tunes the correction to how much.</sub>
 
 <p align="center">
   <b>Revelio for your computer</b><br>
-  Free and open source. Pick your system; the download starts right away.
+  Free and open source. Pick your system; the latest release opens, and the file for your system is in its list of files.
 </p>
 
 | System | Download |
 |---|---|
-| **Windows 10 and 11** | <a href="https://github.com/pyprism/Revelio/releases/latest/download/Revelio-windows-amd64-setup.exe"><img src="https://img.shields.io/badge/Windows-Download_installer-0078D4?style=for-the-badge" alt="Download for Windows"></a> <a href="https://github.com/pyprism/Revelio/releases/latest/download/Revelio-windows-arm64-setup.exe"><img src="https://img.shields.io/badge/Windows_on_ARM-Installer-0078D4?style=for-the-badge" alt="Download for Windows on ARM"></a> |
-| **macOS 14 or newer**<br>Apple silicon (M1 and later) | <a href="https://github.com/pyprism/Revelio/releases/latest/download/Revelio-macos-arm64.dmg"><img src="https://img.shields.io/badge/macOS-Download_disk_image-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a> |
-| **Linux**, any distribution | <a href="https://github.com/pyprism/Revelio/releases/latest/download/Revelio-x86_64.AppImage"><img src="https://img.shields.io/badge/Linux-AppImage-E95420?style=for-the-badge&logo=linux&logoColor=white" alt="Download the AppImage"></a> <a href="https://github.com/pyprism/Revelio/releases/latest/download/Revelio-aarch64.AppImage"><img src="https://img.shields.io/badge/ARM64-AppImage-E95420?style=for-the-badge" alt="Download the ARM64 AppImage"></a> |
-| **Ubuntu, Debian** | <a href="https://github.com/pyprism/Revelio/releases/latest/download/revelio_amd64.deb"><img src="https://img.shields.io/badge/.deb-64--bit-A81D33?style=for-the-badge&logo=debian&logoColor=white" alt="Download the .deb package"></a> <a href="https://github.com/pyprism/Revelio/releases/latest/download/revelio_arm64.deb"><img src="https://img.shields.io/badge/.deb-ARM64-A81D33?style=for-the-badge" alt="Download the ARM64 .deb package"></a> |
-| **Fedora** | <a href="https://github.com/pyprism/Revelio/releases/latest/download/revelio.x86_64.rpm"><img src="https://img.shields.io/badge/.rpm-64--bit-3C6EB4?style=for-the-badge&logo=fedora&logoColor=white" alt="Download the .rpm package"></a> <a href="https://github.com/pyprism/Revelio/releases/latest/download/revelio.aarch64.rpm"><img src="https://img.shields.io/badge/.rpm-ARM64-3C6EB4?style=for-the-badge" alt="Download the ARM64 .rpm package"></a> |
+| **Windows 10 and 11** | <a href="https://github.com/pyprism/Revelio/releases/latest"><img src="https://img.shields.io/badge/Windows-Download_installer-0078D4?style=for-the-badge" alt="Download for Windows"></a> <a href="https://github.com/pyprism/Revelio/releases/latest"><img src="https://img.shields.io/badge/Windows_on_ARM-Installer-0078D4?style=for-the-badge" alt="Download for Windows on ARM"></a> |
+| **macOS 14 or newer**<br>Apple silicon (M1 and later) | <a href="https://github.com/pyprism/Revelio/releases/latest"><img src="https://img.shields.io/badge/macOS-Download_disk_image-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS"></a> |
+| **Linux**, any distribution | <a href="https://github.com/pyprism/Revelio/releases/latest"><img src="https://img.shields.io/badge/Linux-AppImage-E95420?style=for-the-badge&logo=linux&logoColor=white" alt="Download the AppImage"></a> <a href="https://github.com/pyprism/Revelio/releases/latest"><img src="https://img.shields.io/badge/ARM64-AppImage-E95420?style=for-the-badge" alt="Download the ARM64 AppImage"></a> |
+| **Ubuntu, Debian** | <a href="https://github.com/pyprism/Revelio/releases/latest"><img src="https://img.shields.io/badge/.deb-64--bit-A81D33?style=for-the-badge&logo=debian&logoColor=white" alt="Download the .deb package"></a> <a href="https://github.com/pyprism/Revelio/releases/latest"><img src="https://img.shields.io/badge/.deb-ARM64-A81D33?style=for-the-badge" alt="Download the ARM64 .deb package"></a> |
+| **Fedora** | <a href="https://github.com/pyprism/Revelio/releases/latest"><img src="https://img.shields.io/badge/.rpm-64--bit-3C6EB4?style=for-the-badge&logo=fedora&logoColor=white" alt="Download the .rpm package"></a> <a href="https://github.com/pyprism/Revelio/releases/latest"><img src="https://img.shields.io/badge/.rpm-ARM64-3C6EB4?style=for-the-badge" alt="Download the ARM64 .rpm package"></a> |
 
-Not sure which one? On Windows and Linux, take the first button in your row; the ARM builds are for
+Not sure which one? On Windows and Linux, take the file named for the first button in your row; the ARM builds are for
 ARM computers, such as laptops with a Snapdragon chip. Older versions and checksums are on the
 [releases page](https://github.com/pyprism/Revelio/releases).
 
