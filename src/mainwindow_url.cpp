@@ -6,7 +6,12 @@
 
 #include "extraformats.h"
 #include "mainwindow.h"
+#include "updatecheck.h"
 
+#include <algorithm>
+
+#include <QApplication>
+#include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
@@ -15,6 +20,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProgressDialog>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QStatusBar>
 #include <QTimer>
@@ -169,10 +175,27 @@ void MainWindow::downloadFinished(QNetworkReply *reply, const QUrl &url)
         return;
     }
     QString name = fileNameFor(url);
-    if (QFileInfo(name).suffix().toLower() != QString::fromLatin1(format).toLower())
-        name += QLatin1Char('.') + QString::fromLatin1(format);
-    const QString target = m_downloads->filePath(name);
-    QFile::remove(target);
+    {
+        // The same format has more than one suffix: photo.jpg is a "jpeg", photo.tif a "tiff".
+        const QString suffix = QFileInfo(name).suffix().toLower();
+        const QString kind = QString::fromLatin1(format).toLower();
+        const auto same = [&](std::initializer_list<const char *> names) {
+            const auto has = [](const QString &text, const std::initializer_list<const char *> &list) {
+                return std::any_of(list.begin(), list.end(),
+                                   [&text](const char *entry) { return text == QLatin1String(entry); });
+            };
+            return has(suffix, names) && has(kind, names);
+        };
+        if (suffix != kind && !same({"jpg", "jpeg", "jpe"}) && !same({"tif", "tiff"}))
+            name += QLatin1Char('.') + kind;
+    }
+    // An earlier download of the same name may be on show in another tab: never replace it.
+    QString target = m_downloads->filePath(name);
+    for (int copy = 2; QFileInfo::exists(target); ++copy) {
+        const QFileInfo parts(name);
+        target = m_downloads->filePath(QStringLiteral("%1-%2.%3").arg(parts.completeBaseName()).arg(copy)
+                                           .arg(parts.suffix()));
+    }
     if (!QFile::rename(stored, target)) {
         fail(tr("The download could not be stored."));
         return;
@@ -182,4 +205,71 @@ void MainWindow::downloadFinished(QNetworkReply *reply, const QUrl &url)
         m_slideshowWhenReady = *slideshow;
         startSlideshowWhenReady();
     }
+}
+
+// ---------------------------------------------------------------- updates
+
+// Only when asked for, and after the user agrees: one request for the latest release of the
+// project, nothing in it about the user or the computer, no answer larger than a page of text.
+void MainWindow::checkForUpdates()
+{
+    if (m_updateCheck)
+        return;
+    const QUrl api = UpdateCheck::apiUrl();
+    if (QMessageBox::question(this, tr("Check for Updates"),
+            tr("Revelio will connect to %1 and ask for the latest release of the project. Nothing "
+               "else is sent. Continue?").arg(api.host()),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+        != QMessageBox::Yes)
+        return;
+    if (!m_network)
+        m_network = new QNetworkAccessManager(this);
+    QNetworkRequest request(api);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setMaximumRedirectsAllowed(3);
+    request.setTransferTimeout(kTimeoutMs / 3);
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Revelio"));
+    request.setRawHeader("Accept", "application/vnd.github+json");
+    QNetworkReply *reply = m_network->get(request);
+    m_updateCheck = reply;
+    notify(tr("Looking for updates…"), 15000);
+    constexpr qint64 kMaximumAnswer = 1024 * 1024;
+    connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+        if (reply->bytesAvailable() > kMaximumAnswer)
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        clearNotice();
+        // Message boxes run an event loop: not from inside the reply's own signal.
+        const QByteArray body = reply->error() == QNetworkReply::NoError ? reply->read(kMaximumAnswer) : QByteArray();
+        const bool failed = reply->error() != QNetworkReply::NoError;
+        const QString why = reply->errorString();
+        QTimer::singleShot(0, this, [this, body, failed, why] {
+            const QString title = tr("Check for Updates");
+            if (failed) {
+                QMessageBox::warning(this, title, tr("The check failed: %1").arg(why));
+                return;
+            }
+            const UpdateCheck::Release release = UpdateCheck::parse(body);
+            if (!release.valid()) {
+                QMessageBox::warning(this, title, tr("The answer was not a release of Revelio."));
+                return;
+            }
+            const QString current = QApplication::applicationVersion();
+            if (!UpdateCheck::isNewer(release.version, current)) {
+                QMessageBox::information(this, title,
+                    tr("Revelio %1 is the latest release. You have %2.").arg(release.version, current));
+                return;
+            }
+            QMessageBox ask(QMessageBox::Information, title,
+                            tr("Revelio %1 is available. You have %2.").arg(release.version, current),
+                            QMessageBox::NoButton, this);
+            QPushButton *open = ask.addButton(tr("Open Download Page"), QMessageBox::AcceptRole);
+            ask.addButton(tr("Later"), QMessageBox::RejectRole);
+            ask.exec();
+            if (ask.clickedButton() == static_cast<QAbstractButton *>(open))
+                QDesktopServices::openUrl(release.page); // the browser, not Revelio, fetches it
+        });
+    });
 }
