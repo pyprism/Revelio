@@ -157,8 +157,12 @@ void MainWindow::compareEdited()
     }
     const QString path = m_shownPath;
     withFullImage([this, path](const QImage &edited) {
-        m_decodePool.start([this, path, edited] {
+        m_decodePool.start([this, path, shown = edited] {
             const QImage original = overlayImage(path);
+            // The same size as the original: the overlay does not need more than a screen's worth.
+            const QImage edited = qMax(shown.width(), shown.height()) > 2400
+                                      ? shown.scaled(2400, 2400, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                                      : shown;
             QMetaObject::invokeMethod(this, [this, path, original, edited] {
                 if (original.isNull())
                     return;
@@ -194,9 +198,8 @@ void MainWindow::saveAllFrames()
         return;
     }
     const QString source = m_view->path();
-    int frames = m_view->frameCount();
-    if (frames <= 0)
-        frames = QImageReader(source).imageCount();
+    // Counted by the animation as it plays: counting here would read the whole file on this thread.
+    const int frames = m_view->frameCount();
     if (frames <= 0) {
         QMessageBox::information(this, tr("Save All Frames"),
                                  tr("The number of frames is not known yet. Try again in a moment."));
@@ -207,6 +210,16 @@ void MainWindow::saveAllFrames()
     if (folder.isEmpty())
         return;
     const QString base = QFileInfo(source).completeBaseName();
+    int existing = 0;
+    for (int index = 0; index < frames && existing == 0; ++index)
+        existing += QFileInfo::exists(QDir(folder).filePath(
+            QStringLiteral("%1-%2.png").arg(base).arg(index + 1, 4, 10, QLatin1Char('0')))) ? 1 : 0;
+    if (existing > 0
+        && QMessageBox::question(this, tr("Save All Frames"),
+                                 tr("Files of these names are already in the folder. Replace them?"),
+                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+               != QMessageBox::Yes)
+        return;
     auto frameSource = std::make_shared<FrameSource>(source);
     const auto hold = holdStill();
     runWithProgress(
