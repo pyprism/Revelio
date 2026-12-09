@@ -131,15 +131,46 @@ void MainWindow::requestThumbnails()
     // let go of theirs, so what the list holds stays near what the cache may hold.
     const QRect area = m_fileList->viewport()->rect();
     const QRect near = area.adjusted(0, -area.height(), 0, area.height());
-    for (int row = 0; row < m_fileList->count(); ++row) {
+    const int count = m_fileList->count();
+    const auto rectOf = [this](int row) { return m_fileList->visualItemRect(m_fileList->item(row)); };
+    // Rows run from the top down, so the ones in range are found by halving, not by asking every row.
+    int low = 0, high = count;
+    while (low < high) {
+        const int middle = (low + high) / 2;
+        if (rectOf(middle).bottom() < near.top())
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    const int first = low;
+    int last = first;
+    while (last < count && rectOf(last).top() <= near.bottom())
+        ++last;
+    for (int row = first; row < last; ++row)
+        requestThumbnail(m_fileList->item(row), row);
+    // Release the pictures that went out of range: after a rebuild any row may hold one, and
+    // otherwise only the rows of the range before this one can.
+    const auto release = [this](int row) {
         QListWidgetItem *item = m_fileList->item(row);
-        if (near.intersects(m_fileList->visualItemRect(item))) {
-            requestThumbnail(item, row);
-        } else if (item->data(Qt::UserRole + 1).toBool()) {
+        if (item && item->data(Qt::UserRole + 1).toBool()) {
             item->setIcon(QIcon());
             item->setData(Qt::UserRole + 1, false);
         }
+    };
+    if (m_thumbFullPass) {
+        for (int row = 0; row < count; ++row) {
+            if (row < first || row >= last)
+                release(row);
+        }
+    } else {
+        for (int row = qMax(0, m_thumbFirst); row < qMin(count, m_thumbLast); ++row) {
+            if (row < first || row >= last)
+                release(row);
+        }
     }
+    m_thumbFullPass = false;
+    m_thumbFirst = first;
+    m_thumbLast = last;
 }
 
 void MainWindow::requestThumbnail(QListWidgetItem *item, int row)
@@ -184,7 +215,9 @@ void MainWindow::requestThumbnail(QListWidgetItem *item, int row)
             QListWidgetItem *item = m_fileList->item(row);
             for (int i = 0; !holds(item) && i < m_fileList->count(); ++i)
                 item = m_fileList->item(i);
-            if (holds(item)) {
+            // A row that went out of range while the picture was made does not keep it.
+            const int at = item ? m_fileList->row(item) : -1;
+            if (holds(item) && at >= m_thumbFirst && at < m_thumbLast) {
                 item->setIcon(QIcon(pixmap));
                 item->setData(Qt::UserRole + 1, true);
             }
