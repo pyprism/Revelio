@@ -15,6 +15,8 @@
 #include <QScopeGuard>
 #include <QSet>
 
+#include <utility>
+
 #if defined(Q_OS_MACOS)
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -164,6 +166,35 @@ QImage ExtraFormats::readWithSystem(const QString &path, const QSize &bound, QSi
     return out;
 }
 
+QSize ExtraFormats::systemSize(const QString &path)
+{
+    const QByteArray native = QFile::encodeName(path);
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        nullptr, reinterpret_cast<const UInt8 *>(native.constData()), native.size(), false);
+    if (!url)
+        return {};
+    CGImageSourceRef source = CGImageSourceCreateWithURL(url, nullptr);
+    CFRelease(url);
+    if (!source)
+        return {};
+    auto release = qScopeGuard([source] { CFRelease(source); });
+    CFDictionaryRef properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nullptr);
+    if (!properties)
+        return {};
+    auto number = [properties](CFStringRef key) {
+        int value = 0;
+        if (auto *n = static_cast<CFNumberRef>(CFDictionaryGetValue(properties, key)))
+            CFNumberGetValue(n, kCFNumberIntType, &value);
+        return value;
+    };
+    const int width = number(kCGImagePropertyPixelWidth), height = number(kCGImagePropertyPixelHeight);
+    const int orientation = number(kCGImagePropertyOrientation);
+    CFRelease(properties);
+    if (width <= 0 || height <= 0)
+        return {};
+    return orientation >= 5 && orientation <= 8 ? QSize(height, width) : QSize(width, height);
+}
+
 #elif defined(Q_OS_WIN)
 
 #ifndef NOMINMAX
@@ -211,10 +242,42 @@ QImage ExtraFormats::readWithSystem(const QString &path, const QSize &bound, QSi
         *error = problem;
         return {};
     }
+    // The camera's orientation (EXIF 1 to 8), which Windows does not apply by itself.
+    int orientation = 1;
+    if (ComPtr<IWICMetadataQueryReader> query; SUCCEEDED(frame->GetMetadataQueryReader(&query))) {
+        for (const wchar_t *name : {L"System.Photo.Orientation", L"/app1/ifd/{ushort=274}"}) {
+            PROPVARIANT value;
+            PropVariantInit(&value);
+            if (SUCCEEDED(query->GetMetadataByName(name, &value)) && value.vt == VT_UI2
+                && value.uiVal >= 1 && value.uiVal <= 8)
+                orientation = value.uiVal;
+            PropVariantClear(&value);
+            if (orientation != 1)
+                break;
+        }
+    }
+    ComPtr<IWICBitmapSource> source = frame;
+    // Two steps at most, in this order: a turn, then a mirror (5 and 7 are both).
+    const auto transform = [&](WICBitmapTransformOptions options) {
+        ComPtr<IWICBitmapFlipRotator> rotator;
+        if (SUCCEEDED(factory->CreateBitmapFlipRotator(&rotator))
+            && SUCCEEDED(rotator->Initialize(source.Get(), options)))
+            source = rotator;
+    };
+    switch (orientation) {
+    case 2: transform(WICBitmapTransformFlipHorizontal); break;
+    case 3: transform(WICBitmapTransformRotate180); break;
+    case 4: transform(WICBitmapTransformFlipVertical); break;
+    case 5: transform(WICBitmapTransformRotate90); transform(WICBitmapTransformFlipHorizontal); break;
+    case 6: transform(WICBitmapTransformRotate90); break;
+    case 7: transform(WICBitmapTransformRotate270); transform(WICBitmapTransformFlipHorizontal); break;
+    case 8: transform(WICBitmapTransformRotate270); break;
+    default: break;
+    }
+    // The size of what the steps made, whether or not each of them worked.
+    source->GetSize(&width, &height);
     if (fullSize)
         *fullSize = QSize(int(width), int(height));
-
-    ComPtr<IWICBitmapSource> source = frame;
     UINT outWidth = width, outHeight = height;
     if (bound.isValid() && !bound.isEmpty() && (width > UINT(bound.width()) || height > UINT(bound.height()))) {
         const QSize scaled = QSize(int(width), int(height)).scaled(bound, Qt::KeepAspectRatio);
@@ -222,7 +285,7 @@ QImage ExtraFormats::readWithSystem(const QString &path, const QSize &bound, QSi
         outHeight = UINT(qMax(1, scaled.height()));
         ComPtr<IWICBitmapScaler> scaler;
         if (SUCCEEDED(factory->CreateBitmapScaler(&scaler))
-            && SUCCEEDED(scaler->Initialize(frame.Get(), outWidth, outHeight, WICBitmapInterpolationModeFant)))
+            && SUCCEEDED(scaler->Initialize(source.Get(), outWidth, outHeight, WICBitmapInterpolationModeFant)))
             source = scaler;
         else {
             outWidth = width;
@@ -245,6 +308,11 @@ QImage ExtraFormats::readWithSystem(const QString &path, const QSize &bound, QSi
     return image;
 }
 
+QSize ExtraFormats::systemSize(const QString &)
+{
+    return {}; // read() gives it, reduced
+}
+
 #else
 
 QStringList ExtraFormats::systemSuffixes()
@@ -253,6 +321,11 @@ QStringList ExtraFormats::systemSuffixes()
 }
 
 QImage ExtraFormats::readWithSystem(const QString &, const QSize &, QSize *, QString *)
+{
+    return {};
+}
+
+QSize ExtraFormats::systemSize(const QString &)
 {
     return {};
 }
