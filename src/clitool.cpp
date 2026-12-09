@@ -59,8 +59,10 @@ namespace {
 bool isOurs(const QFileInfo &existing)
 {
     const QString target = existing.symLinkTarget();
-    return QFileInfo(target).fileName().contains(QLatin1String("revelio"), Qt::CaseInsensitive)
-           || target.contains(QLatin1String("/Revelio.app/")); // the script in the bundle
+    const QString name = QFileInfo(target).fileName();
+    return target.contains(QLatin1String("/Revelio.app/")) // the script in the bundle
+           || (name.startsWith(QLatin1String("revelio"), Qt::CaseInsensitive)
+               && name.endsWith(QLatin1String(".AppImage"), Qt::CaseInsensitive));
 }
 } // namespace
 
