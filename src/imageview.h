@@ -37,6 +37,7 @@ public:
     // A display copy made for the image with this cache key; ignored if another is shown.
     void setDisplayImage(const QImage &display, qint64 forImage);
     void clear(const QString &message = QString()); // releases all image data
+    void clearForLoad(); // releases all image data and shows nothing while the next one loads
 
     bool hasImage() const { return !m_image.isNull() || m_svg; }
     const QImage &image() const { return m_image; }

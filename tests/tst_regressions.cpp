@@ -1266,6 +1266,26 @@ private slots:
         QVERIFY(!UpdateCheck::parse(QUrl("https://github.com/pyprism/Revelio/releases/tag/nightly")).valid());
         QVERIFY(!UpdateCheck::parse(QUrl()).valid());
     }
+
+    void steppingThroughAFolderDoesNotFlashTheNoImageText()
+    {
+        QTemporaryDir dir;
+        for (int i = 0; i < 5; ++i)
+            QVERIFY(solid(64, 64, Qt::blue).save(dir.filePath(QString::number(i) + ".png")));
+        QSettings().setValue("view/fade", false); // with the fade, the old image stays until the next is ready
+        MainWindow window;
+        window.show();
+        window.open({dir.filePath("0.png")});
+        QTRY_VERIFY(view(window)->hasImage());
+        for (int i = 1; i < 5; ++i) {
+            trigger(window, "next");
+            // The next image is still loading: the view shows nothing, not the empty-view text.
+            QVERIFY(!view(window)->showsPlaceholder());
+            QVERIFY(!view(window)->message().contains("No image"));
+            QTRY_VERIFY(view(window)->hasImage());
+        }
+        QSettings().remove("view/fade");
+    }
 };
 
 QTEST_MAIN(RegressionTest)

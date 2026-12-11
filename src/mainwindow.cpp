@@ -1036,7 +1036,7 @@ void MainWindow::showCurrent()
     // fade into the next one (then a slow load shows it with the busy line).
     if (!m_inSlideshow && !action("lockView")->isChecked()
         && !(m_view->transitions() && m_view->hasImage()))
-        m_view->clear(QString()); // a slow load shows the busy line, a quick one nothing
+        m_view->clearForLoad(); // a slow load shows the busy line, a quick one nothing
     m_metadata->clear();
     setWindowTitle(QStringLiteral("%1 - Revelio").arg(QFileInfo(path).fileName()));
     updateStatus();

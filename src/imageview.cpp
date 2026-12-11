@@ -227,6 +227,15 @@ void ImageView::clear(const QString &message)
     viewChanged();
 }
 
+void ImageView::clearForLoad()
+{
+    clear();
+    // Not the "no image" placeholder: stepping through a folder would flash it between images.
+    m_message.clear();
+    m_isPlaceholder = false;
+    update();
+}
+
 void ImageView::releaseFile()
 {
     delete m_animator;
