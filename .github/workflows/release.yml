@@ -89,7 +89,7 @@ jobs:
           cd build
           cpack -G DragNDrop
           mkdir ../dist
-          cp ./*.dmg "../dist/Revelio-$VERSION-macos-arm64.dmg"
+          cp ./*.dmg "../dist/Revelio-macos-arm64.dmg"
 
       - name: Package Windows installer
         if: runner.os == 'Windows'
@@ -98,7 +98,7 @@ jobs:
           cd build
           cpack -G NSIS -C Release
           mkdir ../dist
-          cp ./*.exe "../dist/Revelio-$VERSION-${{ matrix.name }}-setup.exe"
+          cp ./*.exe "../dist/Revelio-${{ matrix.name }}-setup.exe"
 
       - name: Package AppImage
         if: matrix.appimage
@@ -128,7 +128,7 @@ jobs:
             printf '\n## Libraries in this AppImage\n\n'
             find AppDir/usr/lib -name '*.so*' -printf '- %f\n' | sort
           } >> "$notices"
-          OUTPUT="dist/Revelio-$VERSION-$ARCH.AppImage" \
+          OUTPUT="dist/Revelio-linux-$ARCH.AppImage" \
             "./linuxdeploy-$ARCH.AppImage" --appdir AppDir --output appimage --desktop-file "$desktop"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -186,7 +186,7 @@ jobs:
           cd build
           cpack -G "$(echo '${{ matrix.format }}' | tr '[:lower:]' '[:upper:]')"
           mkdir ../dist
-          cp ./*.${{ matrix.format }} ../dist/
+          cp ./*.${{ matrix.format }} "../dist/Revelio-linux-${{ matrix.arch }}.${{ matrix.format }}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
